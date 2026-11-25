@@ -2,6 +2,7 @@ import type { DisplayMode } from './display-mode.ts';
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { hiddenThinkingShape, mixedThinkingRegion, installModernThinkingAdapter } from "./modern-thinking-adapter.ts";
+import { recordedTitle } from "./recorded-summary.ts";
 import { recordedPaneHeight } from "./modern-recorded-pane.ts";
 import { ToolPane, type PaneAction } from "./modern-tool-pane.ts";
 
@@ -147,7 +148,12 @@ export class ModernThinkingGroups {
       const sources = record.message.content.filter((block: any) => block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()).map((block: any) => block.thinking);
       if (!record.sources || sources.length !== record.sources.length || sources.some((source: string, index: number) => source !== record.sources![index])) {
         record.sources = sources;
-        record.action = { id: String(record.id), label: recordedThinkingLabel(sources), repeatedSummary: recordedThinkingLabel(sources), sections: () => record.sources!.map(text => ({ text, format: "markdown" as const })) };
+        const label = recordedThinkingLabel(sources);
+        // Only a complete visible source may lose its disclosure. Bound the
+        // comparison just like label extraction for large recorded messages.
+        const line = sources.length === 1 && sources[0].length <= 1024 ? sources[0].trim() : "";
+        const labelIsFullContent = !!line && !/[\r\n]/.test(line) && recordedTitle(line) === label;
+        record.action = { id: String(record.id), label, labelIsFullContent, repeatedSummary: label, sections: () => record.sources!.map(text => ({ text, format: "markdown" as const })) };
         changed = true;
       }
       return record.action!;

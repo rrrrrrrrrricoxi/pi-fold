@@ -64,6 +64,58 @@ function assertNativeReply(card, width = 80) {
   return rendered;
 }
 
+test('grouped title-only rounds have no secondary disclosure unless the title is clipped', () => {
+  const titles = ['Checking fresh inventory', 'Adding bag loop'];
+  const recorded = titles.map((title, index) => message([thinking('**' + title + '**'), tool(String(index))]));
+  const f = fixture(recorded);
+  try {
+    const card = f.cards[1];
+    mouse(card, 1);
+    const rows = card.render(80).map(stripAnsi);
+    assert.match(rows[1], /▾ Thinking · 2 rounds/);
+    for (const [i, title] of titles.entries()) {
+      assert.ok(rows[i + 2].includes(title));
+      assert.doesNotMatch(rows[i + 2], /[▸▾]/);
+      mouse(card, i + 2);
+      assert.deepEqual(card.render(80).map(stripAnsi), rows);
+    }
+    f.choices()[0].focus();
+    f.key('\r');
+    assert.doesNotMatch(plain(card.render(80)), /Enter expand|▾ 1\./);
+    assert.equal(plain(card.render(80)).split(titles[0]).length - 1, 1);
+    const narrow = card.render(20).map(stripAnsi);
+    assert.match(narrow[2], /▸ 1\./);
+    f.key('\r');
+    assert.match(plain(card.render(20)), /inventory/);
+    assert.doesNotMatch(plain(card.render(80)), /▾ 1\./);
+  } finally { f.dispose(); }
+});
+
+test('a shortened one-line label and a growing streamed summary keep the rest accessible', () => {
+  const longTitle = 'Review ' + 'recorded inventory '.repeat(6) + 'END';
+  const initial = message([thinking('**Checking records**'), tool('sample')]);
+  const last = message([thinking(longTitle), text('Done.')]);
+  const f = fixture([initial, last]);
+  try {
+    const card = f.cards[1];
+    mouse(card, 1);
+    const rows = card.render(100).map(stripAnsi);
+    assert.match(rows[3], /▸ 2\./);
+    mouse(card, 3, {}, 100);
+    assert.match(plain(card.render(100)), /END/);
+
+    const update = message([thinking('**Checking records**\n\nRecorded body.'), tool('sample')]);
+    f.emit('message_start', {message: initial});
+    f.emit('message_update', {message: update});
+    f.cards[0].updateContent(update);
+    assert.match(plain(card.render(100)), /▸ 1\. Checking records/);
+    mouse(card, 2, {}, 100);
+    const opened = plain(card.render(100));
+    assert.equal(opened.split('Checking records').length - 1, 1);
+    assert.match(opened, /Recorded body\./);
+  } finally { f.dispose(); }
+});
+
 test('pure singleton has a source summary, shared card alignment, and direct disclosure', () => {
   const original = message([thinking('# Check the recorded fields\nExact second line.'), tool('pure')]);
   const saved = JSON.stringify(original), f = fixture([original]);
