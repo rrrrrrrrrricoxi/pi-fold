@@ -88,10 +88,11 @@ try {
   branch=[];cards.length=0;emit('session_start',{type:'session_start',reason:'resume'});
   const start=round(10);emit('message_start',{message:start});cards.push(new AssistantMessageComponent(start,true,themeModule.getMarkdownTheme()));
   const update={...start,content:[{type:'thinking',thinking:'Updated exact recorded text'},start.content[1]]};emit('message_update',{message:update});cards[0].updateContent(update);emit('message_end',{message:update});
-  assert.match(plain(cards[0].render(70)),/▸ Thinking · Updated exact recorded text/);
-  key('\x1bt');key('\r');assert.match(plain(cards[0].render(70)),/▾ Thinking · Updated exact recorded text/);
+  key('\x1bt'); key('\r');
   const singleRows = cards[0].render(70).map(stripAnsi);
-  assert.match(singleRows[2], /^   Updated exact recorded text/, 'thinking content follows its header without an added gap; sole content remains visible');
+  assert.equal(singleRows.length, 2, 'a complete singleton title needs only its header and spacer');
+  assert.match(singleRows[1], /Thinking · Updated exact recorded text/);
+  assert.doesNotMatch(singleRows[1], /[▸▾]/);
   const repeatedSource = '# Exact thinking title\n\nFirst thinking paragraph.\n\nSecond thinking paragraph.';
   const repeated = {...round(12), content:[{type:'thinking', thinking:repeatedSource}, round(12).content[1]]};
   branch=[entry(repeated)]; cards.length=0; emit('session_start');

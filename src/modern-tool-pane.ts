@@ -5,7 +5,7 @@ import { activityRow, cardContentWidth } from "./display-card.ts";
 
 type RowKind = "section" | "field" | "answer";
 export type PaneContent = string | { text: string; kind?: RowKind; indent?: number; label?: string } & TextFormat;
-export type PaneAction = { id: string; label: string; repeatedSummary?: string; sections: () => Iterable<PaneContent>; rows?: (width: number, theme: any) => Iterable<string>; details?: () => Iterable<PaneContent> };
+export type PaneAction = { id: string; label: string; labelIsFullContent?: boolean; repeatedSummary?: string; sections: () => Iterable<PaneContent>; rows?: (width: number, theme: any) => Iterable<string>; details?: () => Iterable<PaneContent> };
 // Render only visited text chunks. Never split/highlight an entire result to paint a viewport.
 export function* textRows(text: string, width: number): Generator<string> {
   yield* richTextRows(text, width);
@@ -46,6 +46,15 @@ export class ToolPane {
   paintedRows = 0;
   constructor(public actions: PaneAction[], public title: string, private height = () => 12) {}
   private get directDetails() { return this.directContent || this.itemName === "action" && this.actions.length === 1; }
+  private itemPrefix(index: number, width: number, marker: string) {
+    return `${width >= 12 ? "  " : ""}${index === this.selected ? "›" : " "} ${marker} ${index + 1}. `;
+  }
+  private canExpand(index: number, width = cardContentWidth(this.lastWidth)) {
+    const action = this.actions[index];
+    if (!action?.labelIsFullContent) return true;
+    const heading = this.directDetails ? `  ${this.title}` : this.itemPrefix(index, width, " ") + action.label;
+    return visibleWidth(heading) > width;
+  }
   reset() { this.preserveFocusLayout = false; this.anchor = Math.min(this.anchor, Math.max(0, this.actions.length - 1)); this.key = ""; this.rows = []; this.iterator = undefined; this.done = false; this.actionRows.clear(); this.detailsRows.clear(); this.rowKinds.clear(); }
   collapse() { this.open = false; this.focused = false; this.selected = 0; this.anchor = 0; this.offset = 0; this.expanded.clear(); this.detailsExpanded.clear(); this.detailsFocused = false; this.reset(); }
   releaseInspection() { if (this.detailsFocused) { this.detailsFocused = false; this.offset = 0; this.reset(); } }
@@ -54,6 +63,7 @@ export class ToolPane {
     if (matchesKey(data, "home")) { this.select(0); return true; }
     if (matchesKey(data, "enter")) {
       const action = this.actions[this.selected];
+      if ((this.directDetails || this.open) && !this.canExpand(this.selected)) return true;
       if (this.detailsFocused && action?.details) {
         this.detailsExpanded.has(action.id) ? this.detailsExpanded.delete(action.id) : this.detailsExpanded.add(action.id);
       }
@@ -85,13 +95,15 @@ export class ToolPane {
     // Selection anchors the viewport at an action, avoiding scans through an earlier huge output.
     for (let index = this.anchor; index < this.actions.length; index++) {
       const action = this.actions[index];
-      const prefix = `${indent}${index === this.selected ? "›" : " "} ${this.expanded.has(action.id) ? "▾" : "▸"} ${index + 1}. `;
+      const expandable = this.canExpand(index, width);
+      const marker = expandable ? (this.expanded.has(action.id) ? "▾" : "▸") : " ";
+      const prefix = this.itemPrefix(index, width, marker);
       if (!this.directDetails) {
         this.actionRows.set(this.rows.length, index);
         yield prefix + action.label;
       }
       const detailsIndent = this.directDetails ? indent : width >= 12 ? " ".repeat(Math.min(prefix.length, width - 1)) : "";
-      if (this.directDetails || this.expanded.has(action.id)) {
+      if (expandable && (this.directDetails || this.expanded.has(action.id))) {
         const sectionRows = function* (this: ToolPane, sections: Iterable<PaneContent>, summary?: string) {
           let firstSection = true;
           for (const section of sections) {
@@ -142,7 +154,9 @@ export class ToolPane {
       line = this.theme ? this.theme.fg("text", line) : line;
       return activityRow(line, outerWidth, this.theme, selected);
     };
-    const header = this.styleHeader(`${this.open ? "▾" : "▸"} ${this.open ? this.expandedTitle ?? this.title : this.title}${this.focused ? " · focused" : ""}`);
+    const staticHeader = this.directDetails && !this.canExpand(0, width);
+    if (staticHeader) this.open = false;
+    const header = this.styleHeader(`${staticHeader ? " " : this.open ? "▾" : "▸"} ${this.open ? this.expandedTitle ?? this.title : this.title}${this.focused ? " · focused" : ""}`);
     if (!this.open) { this.lastHeight = 1; this.lastBodyHeight = 0; this.lastMore = false; return [paint(truncateToWidth(header, width), this.focused && !this.detailsFocused)]; }
     const height = Math.max(5, Math.min(20, this.height()));
     if (this.focused || this.offset === 0) this.preserveFocusLayout = false;
@@ -167,7 +181,8 @@ export class ToolPane {
     const selectedAction = this.actions[this.selected];
     const detailsTarget = this.detailsFocused && !!selectedAction?.details;
     const isExpanded = detailsTarget ? this.detailsExpanded.has(selectedAction.id) : this.directDetails || this.expanded.has(selectedAction?.id);
-    const controls = detailsTarget ? `Enter ${isExpanded ? "collapse" : "expand"} Details · Tab action` : `${this.directDetails ? "Enter collapse" : `←/→ ${this.itemName} · Enter ${isExpanded ? "collapse" : "expand"}`}${selectedAction?.details ? " · Tab Details" : ""}`;
+    const actionControl = this.canExpand(this.selected, width) ? ` · Enter ${isExpanded ? "collapse" : "expand"}` : "";
+    const controls = detailsTarget ? `Enter ${isExpanded ? "collapse" : "expand"} Details · Tab action` : `${this.directDetails ? "Enter collapse" : `←/→ ${this.itemName}${actionControl}`}${selectedAction?.details ? " · Tab Details" : ""}`;
     const footer = [more ? "more ↓" : this.offset > 0 ? "more ↑" : "", this.focused ? `${controls} · ↑/↓ scroll · Esc release` : ""].filter(Boolean).join(" · ");
     const body = this.rows.slice(this.offset, this.offset + bodyHeight).map((line, index) => {
       const action = this.actionRows.get(this.offset + index);
@@ -197,6 +212,7 @@ export class ToolPane {
     if (event.type !== "click" || event.button !== "left") return undefined;
     // Keep text selection gestures and output clicks from falling through to native whole-row expansion.
     if (event.shift || event.alt || event.ctrl) return { handled: true, render: false };
+    if (event.y === 0 && this.directDetails && !this.canExpand(0)) return { handled: true, render: false };
     if (event.y === 0) { this.preserveFocusLayout = false; this.detailsFocused = false; this.open = !this.open; return { handled: true }; }
     if (this.open && (this.lastMore || this.offset > 0) && event.y === this.lastHeight - 1) { this.preserveFocusLayout = true; this.offset = Math.max(0, this.offset + (this.lastMore ? 1 : -1) * Math.max(1, this.lastBodyHeight)); return { handled: true }; }
     const details = this.detailsRows.get(this.offset + event.y - 1);
@@ -210,6 +226,7 @@ export class ToolPane {
     }
     const selected = this.actionRows.get(this.offset + event.y - 1);
     if (this.open && event.y >= 1 && event.y < 1 + this.lastBodyHeight && selected !== undefined) {
+      if (!this.canExpand(selected)) return { handled: true, render: false };
       const id = this.actions[selected]?.id;
       if (id) {
         this.selected = selected; this.detailsFocused = false;
