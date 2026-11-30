@@ -9,7 +9,7 @@ import { installSubagentSpacingAdapter } from './modern-subagent-spacing.ts';
 import { recordedValues } from './modern-tool-content.ts';
 import { activityHeading } from './display-card.ts';
 
-const { ExtensionRunner, VERSION } = Pi;
+const { ExtensionRunner } = Pi;
 const { matchesKey, truncateToWidth } = Tui;
 
 type Summary = { title: string; tone: string };
@@ -58,7 +58,7 @@ export function subagentMessageSummary(source: any, entry = false): Summary | un
 
 /** Pi 1.3 resolver seam. Keep each extension's original renderer as the fallback.
  * Registering another message renderer cannot delegate through Pi's first-match registry. */
-export function installSubagentMessageAdapter(wrap: (native: any, entry: boolean) => any, _version = VERSION): (() => void) | undefined {
+export function installSubagentMessageAdapter(wrap: (native: any, entry: boolean) => any): (() => void) | undefined {
   const proto = ExtensionRunner?.prototype as any;
   if (!proto || !['getMessageRenderer', 'getEntryRenderer'].every(k => typeof proto[k] === 'function')) return;
   const owner = Symbol.for('compact-renderer:subagent-message-adapter:v1');
@@ -156,7 +156,8 @@ export function registerModernSubagentMessages(pi: ExtensionAPI, mode: DisplayMo
   };
   const subscriptions: (() => void)[] = [];
   for (const event of ['session_start', 'session_tree', 'session_compact'] as const) subscriptions.push(pi.on(event, reset));
-  subscriptions.push(pi.on('session_before_switch', stop), pi.on('session_shutdown', stop), pi.on('ui_prompt_start', () => release()));
+  // Before-switch can be cancelled; committed shutdown owns teardown.
+  subscriptions.push(pi.on('session_before_switch', () => { release(); redraw?.(); }), pi.on('session_shutdown', stop), pi.on('ui_prompt_start', () => release()));
   subscriptions.push(pi.events.on('compact-renderer:focus:v1', (event: any) => { if (event?.owner !== 'subagents') release(); }));
   subscriptions.push(pi.events.on('compact-renderer:disclosures:v1', (request: any) => {
     if (disposed || !active || !mode.isEnabled()) return;

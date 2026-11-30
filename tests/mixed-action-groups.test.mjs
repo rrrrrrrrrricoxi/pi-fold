@@ -7,7 +7,9 @@ const { codemodeRenderers } = await loadAgent('extensions/codemode/renderer.js')
 const { createShellRenderers } = await loadAgent('core/tools/renderers/bash.js');
 const { readRenderers } = await loadAgent('core/tools/renderers/read.js');
 const hooks = new Map(), bus = new Map(); let resolver, input;
+let settings = {};
 const pi = {
+ getSettings: () => settings,
  registerToolRenderer(fn) { resolver = fn; },
  on(name, fn) { const set = hooks.get(name) || new Set(); set.add(fn); hooks.set(name, set); return () => set.delete(fn); },
  events: { on(name, fn) { bus.set(name, fn); return () => bus.delete(name); }, emit(name, data) { bus.get(name)?.(data); } },
@@ -170,6 +172,42 @@ try {
  reset(); const thinkingCode = done('codemode', 'thinking-code');
  event('message_end', { message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Private reasoning' }] } });
  const thinkingRead = done('read', 'thinking-read'); assert.match(paint(thinkingCode), /2 actions/); assert.equal(paint(thinkingRead), '');
+
+ // Providers declare their own completed phases. The same recorded payload
+ // groups only for the configured tool and preserves the exact phase on expansion.
+ const provider = 'catalog_lookup', sibling = 'another_catalog_lookup', phase = 'matched';
+ const outcome = { content: [{ type: 'text', text: 'catalog result' }], details: { status: phase } };
+ const calls = [provider, 'read', provider].map((name, index) => ({ type: 'toolCall', id: `catalog-${index}`, name, arguments: {} }));
+ const results = calls.map(call => ({ role: 'toolResult', toolCallId: call.id, toolName: call.name,
+   ...(call.name === provider ? outcome : { content: [{type:'text',text:'recorded file'}] }) }));
+ for (const replay of [false, true]) {
+  settings = { piFold: { groupableStatuses: { [provider]: [phase] } } };
+  reset();
+  if (replay) {
+   history = calls.flatMap((call, index) => [ {type:'message',message:{role:'assistant',content:[call]}}, {type:'message',message:results[index]} ]);
+   event('session_tree');
+  }
+  const rendered = calls.map((call, index) => {
+   if (!replay) {
+    event('tool_execution_start', {toolCallId:call.id, toolName:call.name, args:call.arguments});
+    event('tool_execution_end', {toolCallId:call.id, toolName:call.name, result:results[index], isError:false});
+   }
+   return done(call.name, call.id, results[index]);
+  });
+  assert.match(all(rendered), /3 actions/);
+  click(rendered[0], 1);
+  assert.equal(all(rendered).split(phase).length - 1, 2, 'both eligible steps retain their provider status');
+  assert.match(paint(done(sibling, 'different-tool', outcome)), /Recorded status: matched/);
+  assert.match(paint(done(provider, 'unrecognized', { ...outcome, details:{status:'waiting'} })), /Recorded status: waiting/);
+  const partial = make(provider, 'partial-phase');
+  partial.markExecutionStarted();
+  partial.updateResult(outcome, true);
+  assert.ok(!owner(partial).group, 'a partial result remains standalone even when it carries a configured phase');
+  assert.match(paint(done(provider, 'unexpected-shape', { ...outcome, details:{status:{phase}} })), /Unrecognized status format/);
+  assert.match(paint(done(provider, 'failed-phase', {...outcome, isError:true})), /✗/);
+ }
+ settings = {}; reset();
+ assert.match(paint(done(provider, 'default', outcome)), /Recorded status: matched/);
 
  // History derives eligibility before renderers attach, including code-first order.
  for (const names of [['bash', 'codemode', 'codemode', 'read'], ['codemode', 'read']]) {

@@ -184,10 +184,10 @@ const failedHeader = fail.render(120).find(line => stripAnsi(line).includes('✗
 assert.ok(failedHeader.includes(themeModule.theme.getFgAnsi('error')), 'failed header uses native error color');
 assertNeutral([failedHeader]);
 fail.updateResult({ ...result('synthetic details', { failureReason: 'precondition_failed', status: 'unknown', code: 'commit_receipt_missing' }), isError: true });
-assert.match(paint(fail), /✗ Precondition failed · commit unconfirmed/);
+assert.match(paint(fail), /✗ Precondition failed · commit receipt missing · outcome unknown/);
 capture('Structured failure with an unconfirmed commit', fail);
 fail.updateResult({ ...result('ETIMEDOUT', { status: 'unknown', code: 'commit_receipt_missing' }), isError: true });
-assert.match(paint(fail), /✗ Timed out · commit unconfirmed/);
+assert.match(paint(fail), /✗ Timed out · commit receipt missing · outcome unknown/);
 fail.updateResult({ ...result('synthetic details', { failureReason: 'postcondition_failed', status: 'unknown' }), isError: true });
 assert.match(paint(fail), /✗ Postcondition failed · outcome unknown/);
 capture('Structured failure with an unknown outcome', fail);
@@ -621,7 +621,8 @@ try {
   const running = make('bash', 'clock-switch', { command: 'printf safe' });
   running.markExecutionStarted(); running.updateResult(result('partial'), true);
   assert.equal(intervals.size, 1);
-  event('session_before_switch'); assert.equal(intervals.size, 0); assert.equal(input, undefined);
+  event('session_before_switch'); assert.equal(intervals.size, 1, 'a canceled switch keeps the current native timer'); assert.equal(typeof input, 'function');
+  event('session_shutdown', { reason: 'resume' }); assert.equal(intervals.size, 0); assert.equal(input, undefined);
   event('session_start', { reason: 'resume' }); assert.equal(typeof input, 'function');
   running.invalidate(); assert.equal(intervals.size, 0, 'late old-session invalidation does not restart a timer');
   const resumed = make('read', 'resumed', { path: '/tmp/resumed' }); resumed.updateResult(result('resumed output'));

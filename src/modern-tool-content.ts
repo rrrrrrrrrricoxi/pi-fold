@@ -12,15 +12,18 @@ export function* recordedValues(value: any, indent = 0, ancestors = new Set<obje
   let count = 0;
   for (const key in value) if (Object.prototype.hasOwnProperty.call(value, key)) {
     count++;
-    const field = value[key];
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
     const label = Array.isArray(value) ? `[${key}]` : key;
+    if (!descriptor || !("value" in descriptor)) { yield { text: `${label}: [Recorded accessor; not evaluated]`, indent, kind: "field" }; continue; }
+    const field = descriptor.value;
+    const fieldLanguage = Object.hasOwn(languages, key) ? languages[key] : undefined;
     if (field === null || typeof field !== "object" && typeof field !== "string") yield { text: `${label}: ${scalar(field)}`, indent, kind: "field", format: "code", language: "json" };
-    else if (typeof field === "string" && !languages[key] && field.length <= 160 && !/[\r\n\p{Cc}\p{Cf}]/u.test(field)) {
+    else if (typeof field === "string" && !fieldLanguage && field.length <= 160 && !/[\r\n\p{Cc}\p{Cf}]/u.test(field)) {
       yield { text: `${label}: ${JSON.stringify(field)}`, indent, kind: "field", format: "code", language: "json" };
     }
     else {
       yield { text: `${label}:`, indent, kind: "field" };
-      yield* recordedValues(field, indent + 2, ancestors, languages, languages[key]);
+      yield* recordedValues(field, indent + 2, ancestors, languages, fieldLanguage);
     }
   }
   if (!count) yield { text: Array.isArray(value) ? "[]" : "{}", indent };

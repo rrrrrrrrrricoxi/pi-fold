@@ -7,12 +7,12 @@ import { recordedPaneHeight } from './modern-recorded-pane.ts';
 import { monitorWorkStripSubagents } from './work-strip-subagents.ts';
 import { mixedThinkingRegion } from './modern-thinking-adapter.ts';
 import { actionIntent } from './action-intent.ts';
+import { isCompletionStatus, isQuestionTool } from './tool-contracts.ts';
 import { projectedChildren, recordedWorkEvidence, renderFinalReply, workEvidenceType, workSummary, WorkChild, WorkStripHeader, type WorkEvidence } from './work-strip-view.ts';
 
 type Turn = { user: any; header: WorkStripHeader; rows: any[]; activity?: boolean; evidence?: WorkEvidence; startedAt?: number; settled?: boolean; final?: any; finalReply?: any; outcome?: WorkEvidence['outcome']; completedAt?: number; persisted?: boolean; noFinal?: boolean; children: Set<string> };
 const text = (message: any) => typeof message?.content === 'string' ? message.content : Array.isArray(message?.content) ? message.content.filter((b: any) => b?.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('\n') : '';
 const visibleText = (message: any) => typeof message?.content === 'string' ? message.content : message?.content?.find((b: any) => b?.type === 'text' && typeof b.text === 'string' && /\S/.test(b.text))?.text || '';
-const shortName = (name: string) => name.split(/[/:]/).at(-1) || name;
 /** Thinking, commentary and a response clock alone are not execution activity. */
 export function isWorkActivity(row: any): boolean {
   if (row instanceof ToolExecutionComponent) return true;
@@ -29,14 +29,14 @@ const descendant = (component: any, target: (c: any) => boolean, seen = new Set<
 /** Known decision records always remain outside the work fold, even after an answer. */
 export function keepWorkRowVisible(row: any, completed: boolean): boolean {
   if (row instanceof ToolExecutionComponent) {
-    const name = shortName(row.toolName);
-    if (['ask_user_question', 'contact_supervisor'].includes(name)) return true;
+    const name = row.toolName;
+    if (isQuestionTool(row.toolName) || name === 'contact_supervisor') return true;
     if (['subagent_supervision', 'subagent_supervisor'].includes(name)) {
       // Recorded reply content remains in the decision entry. Successful tool
       // receipts/status checks are routine activity; unknown operations stay out.
       if (row.result && !row.isPartial && !row.result.isError &&
           ['reply', 'pending', 'status', 'list'].includes(row.args?.action) &&
-          (!row.result.details?.status || ['success', 'ok', 'completed'].includes(row.result.details.status))) return false;
+          (!row.result.details?.status || isCompletionStatus(row.result.details.status))) return false;
       return true;
     }
     return !row.result || row.isPartial || !completed && !!row.result.isError;
@@ -65,7 +65,7 @@ export interface WorkStripControls {
 
 /** Pi 1.3 display seam. The native tree, transcript, execution and Fleet remain
  * authoritative. Only chatContainer's rendered child list is projected. */
-export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?: string, unavailable?: (reason: string) => void): WorkStripControls {
+export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, unavailable?: (reason: string) => void): WorkStripControls {
   const owner = Symbol.for('compact-renderer:work-registration:v1'), shared = globalThis as any;
   shared[owner]?.();
   const proto = InteractiveMode.prototype as any;
@@ -183,7 +183,7 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
         if (saved && !turn.startedAt) { turn.evidence = saved; turn.completedAt = saved.endedAt; turn.outcome = saved.outcome; }
       } else if (turn) {
         turn.rows.push(row);
-        if (row instanceof ToolExecutionComponent && ['subagent', 'subagents'].includes(shortName(row.toolName))) {
+        if (row instanceof ToolExecutionComponent && ['subagent', 'subagents'].includes(row.toolName)) {
           const id = row.result?.details?.asyncId || row.args?.async === true && row.result?.details?.runId;
           if (typeof id === 'string') turn.children.add(id);
         }
@@ -333,7 +333,6 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
   };
   const subscriptions = [
     pi.on('session_start', reset), pi.on('session_tree', (event, context) => { if (running) { readRecords(); redraw(); } else reset(event, context); }), pi.on('session_compact', () => { readRecords(); redraw(); }),
-    pi.on('session_before_switch', () => { reset({}, { mode: 'none' }); detachChat?.(); detachChat = undefined; attached = undefined; host = undefined; sources = new WeakMap(); }),
     pi.on('agent_start', () => {
       running = true; pendingStart = Date.now();
       monitor.refresh(); redraw();

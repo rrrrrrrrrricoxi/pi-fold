@@ -1,7 +1,7 @@
 import * as Pi from '@earendil-works/pi-coding-agent';
 import * as Tui from '@earendil-works/pi-tui';
 
-const { CustomMessageComponent, VERSION } = Pi;
+const { CustomMessageComponent } = Pi;
 const { Container } = Tui;
 
 const hidden = Symbol.for('compact-renderer:subagent-hidden:v1');
@@ -10,7 +10,7 @@ const hidden = Symbol.for('compact-renderer:subagent-hidden:v1');
  * our marked grouped followers; an empty unrelated renderer keeps native layout.
  * CustomEntryComponent is not exported by Pi, so this guarded inherited-method
  * seam avoids importing private modules or replacing the transcript container. */
-export function installSubagentSpacingAdapter(_version = VERSION): (() => void) | undefined {
+export function installSubagentSpacingAdapter(): (() => void) | undefined {
   const proto = Container?.prototype as any;
   if (typeof CustomMessageComponent !== 'function' || !proto || typeof proto.render !== 'function') return;
   const owner = Symbol.for('compact-renderer:subagent-spacing:v1');

@@ -31,6 +31,8 @@ pi remove git:github.com/rrrrrrrrrricoxi/pi-fold@v3.0.0
 
 A round shows its summary once. A disclosure arrow appears when the recorded text extends beyond the visible heading, including when the terminal clips a title. Multi-round groups retain their outer disclosure.
 
+Tool providers can use domain-specific completion states. In Pi settings, `piFold.groupableStatuses` maps an exact registered tool name to an array of successful `details.status` strings. For example, `{"piFold":{"groupableStatuses":{"catalog_lookup":["matched"]}}}` lets a finished lookup join adjacent actions and retains “matched” on its action row. Unrecognized states stay visible as separate cards. Pi Fold reads the effective settings on session start and history rebuild. Explicit errors, partial results, questions and incomplete codemode calls keep their own presentation.
+
 Thinking groups require Pi's native `hideThinkingBlock: true` preference. **Ctrl+T** still switches to Pi's full thinking display. Unsupported Pi versions or component shapes show native content instead of hiding it.
 
 Completed action groups and `codemode` show short operation summaries derived from recorded tool names and bounded arguments. These phrases describe supported operations, such as reading files or checking Git changes; they do not infer an unrecorded business goal. Unknown scripts retain a generic label. No extra model call is made. Expanded codemode starts with its source instead of repeating the outer title.

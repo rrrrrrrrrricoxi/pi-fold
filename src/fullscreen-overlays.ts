@@ -1,4 +1,3 @@
-import * as core from '@earendil-works/pi-coding-agent';
 import * as nativeTui from '@earendil-works/pi-tui';
 const { TuiAltScreen } = nativeTui;
 import { chainNativeMethod } from './native-method-chain.ts';
@@ -17,7 +16,7 @@ export function supportsOverlayHost(tui: any): boolean {
   const proto = tui.mode === 'regular' ? TuiAltScreen?.prototype : Object.getPrototypeOf(tui);
   return typeof proto?.compositeOverlays === 'function' && typeof proto?.prepareKittyScreen === 'function';
 }
-export function installFullscreenOverlayGuard(tui: any, version = core.VERSION): () => void {
+export function installFullscreenOverlayGuard(tui: any): () => void {
   if (!supportsOverlayHost(tui)) return () => {};
   // UI handles are proxies. Patch the prototype only for this terminal.
   const proto = tui.mode === 'regular' ? TuiAltScreen.prototype as any : Object.getPrototypeOf(tui), terminal = tui.terminal;

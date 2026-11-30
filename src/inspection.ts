@@ -12,7 +12,7 @@ type Target = (component: Component) => boolean;
 const children = (component: any): Component[] => [...(Array.isArray(component?.[projectedChildren]) ? component[projectedChildren] : Array.isArray(component?.children) ? component.children : []), ...(component?.child && typeof component.child.render === 'function' ? [component.child] : [])];
 
 /** Pi 1.3 viewport seam. Read the mounted tree; never replace its layout/root. */
-export function revealInspection(tui: any, target: Target, version?: string): boolean {
+export function revealInspection(tui: any, target: Target): boolean {
   if (typeof isViewportTUI !== 'function' || typeof ScrollView !== 'function' || !tui || !isViewportTUI(tui) || typeof tui.getMountedRoots !== 'function') return false;
   const scrolls: NativeScrollView[] = [], seen = new Set<Component>();
   const find = (component: Component) => {
@@ -49,11 +49,14 @@ export function revealInspection(tui: any, target: Target, version?: string): bo
 
 /** Native picker plus visible focus status. No model tools, transcript or editor mutation. */
 export function registerInspection(pi: ExtensionAPI, mode: DisplayMode, compatibility?: RuntimeCompatibility): () => void {
-  let ui: any, tui: any, disposed = false;
+  let ui: any, tui: any, disposed = false, revision = 0;
   let restoreFullscreenOverlays: (() => void) | undefined;
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
   const clearStatus = () => { if (revealTimer) clearTimeout(revealTimer); revealTimer = undefined; ui?.setStatus?.('compact-inspection', undefined); };
-  const clear = () => { clearStatus(); restoreFullscreenOverlays?.(); restoreFullscreenOverlays = undefined; ui?.setWidget?.('compact-inspection-host', undefined); ui = undefined; tui = undefined; };
+  // Native select() itself emits ui_prompt_start. Visual cleanup must not
+  // invalidate its pending choice; only transcript/mode transitions do that.
+  const invalidateChoices = () => { revision++; clearStatus(); };
+  const clear = () => { invalidateChoices(); restoreFullscreenOverlays?.(); restoreFullscreenOverlays = undefined; ui?.setWidget?.('compact-inspection-host', undefined); ui = undefined; tui = undefined; };
   const subscriptions = [
     pi.on('session_start', (_event, ctx) => {
       clear(); if (disposed || !ctx.hasUI) return; ui = ctx.ui;
@@ -68,8 +71,8 @@ export function registerInspection(pi: ExtensionAPI, mode: DisplayMode, compatib
         return { render: () => [], invalidate() {} };
       });
     }),
-    pi.on('session_before_switch', clear), pi.on('session_shutdown', clear),
-    pi.on('ui_prompt_start', clearStatus), pi.on('session_tree', clearStatus), pi.on('session_compact', clearStatus), mode.onChange(clearStatus),
+    pi.on('session_before_switch', invalidateChoices), pi.on('session_shutdown', clear),
+    pi.on('ui_prompt_start', clearStatus), pi.on('session_tree', invalidateChoices), pi.on('session_compact', invalidateChoices), mode.onChange(invalidateChoices),
     pi.events.on('compact-renderer:inspection-ended:v1', clearStatus),
     pi.events.on('compact-renderer:focus:v1', (event: any) => {
       if (event?.owner === 'editor') { clearStatus(); return; }
@@ -91,9 +94,10 @@ export function registerInspection(pi: ExtensionAPI, mode: DisplayMode, compatib
       pi.events.emit('compact-renderer:inspect:v1', { add(choice: Choice) { if (choice && typeof choice.focus === 'function') choices.push(choice); } });
       if (!choices.length) { ctx.ui.notify('No Pi Fold blocks to inspect yet.', 'info'); return; }
       const labels = choices.map((choice, index) => `${index + 1}. ${choice.kind} — ${choice.label.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 160)}`);
+      const currentRevision = revision;
       const selected = await ctx.ui.select('Inspect a block', labels);
       const index = selected === undefined ? -1 : labels.indexOf(selected);
-      if (index >= 0 && !disposed && mode.isEnabled()) choices[index].focus();
+      if (index >= 0 && currentRevision === revision && !disposed && mode.isEnabled()) choices[index].focus();
     },
   });
   return () => { if (disposed) return; disposed = true; clear(); subscriptions.forEach(off => { if (typeof off === 'function') off(); }); };

@@ -7,10 +7,7 @@ import { spawnSync } from 'node:child_process';
 const { inspectRuntime } = await loadSource('runtime-compatibility.ts');
 const fn = () => {};
 const pi = { on: fn, registerCommand: fn, events: { on: fn, emit: fn }, registerToolRenderer: fn, registerMarkdownTransformer: fn, getCommands: fn, appendEntry: fn };
-for (const version of [core.VERSION, '1.5.0', '9.0.0']) {
-  const report = inspectRuntime(pi, { ...core, VERSION: version }, tui);
-  assert.equal(report.state, 'full', `${version} with compatible interfaces works`);
-}
+assert.equal(inspectRuntime(pi, core, tui).state, 'full', 'the installed runtime supplies every required interface');
 for (const [symbol, feature] of [['UserMessageComponent','prompts'], ['ExtensionRunner','subagents'], ['InteractiveMode','work'], ['ToolExecutionComponent','images']]) {
   const report = inspectRuntime(pi, { ...core, [symbol]: undefined }, tui);
   assert.equal(report.state, 'partial');
@@ -35,7 +32,7 @@ try {
   for (const name of ['pi-coding-agent', 'pi-tui']) {
     const folder = path.join(fixture, 'node_modules/@earendil-works', name); mkdirSync(folder, { recursive: true });
     writeFileSync(path.join(folder, 'package.json'), '{"type":"module","exports":"./index.js"}');
-    writeFileSync(path.join(folder, 'index.js'), 'export const VERSION = "9.0.0";');
+    writeFileSync(path.join(folder, 'index.js'), 'export {};');
   }
   writeFileSync(path.join(fixture, 'check.mjs'), `import register from './index.ts';
 const commands = new Map(), hooks = new Map(), notices = [];

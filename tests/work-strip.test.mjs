@@ -135,7 +135,12 @@ try {
   // Resume uses explicit presentation metadata, never an invented completion.
   event('session_start',{reason:'reload'}); assert.match(paint(),/▸ Worked for/);
   assert.doesNotMatch(paint(),/SECOND_INTERMEDIATE/);
+  const beforeCanceledSwitch = paint(), inputsBeforeCanceledSwitch = inputs.size;
+  event('session_before_switch', { reason: 'resume' });
+  assert.equal(paint(), beforeCanceledSwitch, 'a canceled switch preserves the current work projection');
+  assert.equal(inputs.size, inputsBeforeCanceledSwitch, 'a canceled switch preserves current work controls');
   const native = (()=>{mode.setEnabled(false);return paint();})(); mode.setEnabled(true);
+  event('session_shutdown', { reason: 'resume' });
   dispose(); assert.equal(paint(),native); assert.equal(ownership,false);
   assert.equal(display.chatContainer[projectedChildren],undefined);
   assert.equal(inputs.size,0);
@@ -152,7 +157,7 @@ try {
   const proto = core.InteractiveMode.prototype, original = proto.addMessageToChat;
   let calls = 0, reason;
   proto.addMessageToChat = function() { calls++; return 'native result'; };
-  const fallback = registerWorkStrip(pi, mode, undefined, value => { reason = value; });
+  const fallback = registerWorkStrip(pi, mode, value => { reason = value; });
   try {
     assert.equal(proto.addMessageToChat.call({ chatContainer: {}, ui: {} }, { role: 'user' }), 'native result');
     assert.equal(calls, 1);

@@ -4,7 +4,7 @@ import { loadSource, loadAgent, core, themeModule, stripAnsi, tui, assertCardBac
 const { registerModernPrompts } = await loadSource('./modern-prompts.ts');
 const { createDisplayMode } = await loadSource('./display-mode.ts');
 const { SkillInvocationMessageComponent } = await loadAgent('modes/interactive/components/skill-invocation-message.js');
-const { UserMessageComponent, VERSION } = core;
+const { UserMessageComponent } = core;
 const nativeRender = UserMessageComponent.prototype.render;
 const listeners = new Map(), bus = new Map(), terminal = new Set(), transformers = [];
 const subscribe = (map, event, fn) => {
@@ -162,5 +162,5 @@ try {
   assert.match(plain(unknown), /external attachment/);
   emit('session_tree'); assert.match(plain(nine), /Show more/); assert.equal(key('\r'), false);
   emit('session_shutdown'); assert.match(plain(nine), /Recorded row 9/); assert.equal(terminal.size, 0);
-  console.log('ordinary prompts: actual Pi 1.3.0 rendered-line threshold, exact excerpt/full source, native formatting, width changes, click/inspection, mode and lifecycle passed');
+  console.log('ordinary prompts: native rendered-line threshold, exact excerpt/full source, native formatting, width changes, click/inspection, mode and lifecycle passed');
 } finally { dispose(); }

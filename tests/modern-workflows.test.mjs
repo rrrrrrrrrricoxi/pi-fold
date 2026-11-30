@@ -110,7 +110,19 @@ try {
   assert.match(plain(unknown.render(100)), /const step499/); assert.doesNotMatch(plain(unknown.render(100)), /Subagent workflow/);
   const stale = choices()[0]; emit('session_tree'); card.render(100); stale.focus(); assert.equal(key('\r'), false);
   for (const event of ['session_tree', 'session_compact']) { emit(event); assert.match(plain(card.render(100)), /Subagent workflow/); assert.equal(terminal.size, 2); }
-  emit('session_before_switch'); assert.equal(terminal.size, 1); assert.match(plain(card.render(100)), /const step499/);
+  choices()[0].focus(); key('\x1b[B'); key('\x1b');
+  const beforeCancelledSwitch = card.render(100);
+  const beforeCancelledChoices = choices().map(choice => choice.id);
+  emit('session_before_switch', { reason: 'resume' });
+  assert.equal(terminal.size, 2, 'a cancelled switch retains workflow and thinking input handlers');
+  assert.deepEqual(card.render(100), beforeCancelledSwitch, 'a cancelled switch preserves the workflow viewport');
+  assert.deepEqual(choices().map(choice => choice.id), beforeCancelledChoices, 'a cancelled switch preserves workflow identities');
+  choices()[0].focus(); assert.equal(key('\r'), true, 'workflow inspection still works after cancellation');
+  emit('session_before_switch', { reason: 'resume' });
+  assert.equal(key('\r'), false, 'a switch attempt releases workflow keyboard focus');
+  emit('session_shutdown', { reason: 'resume' });
+  assert.equal(terminal.size, 0, 'committed shutdown releases both input handlers');
+  assert.match(plain(card.render(100)), /const step499/, 'committed shutdown restores native source');
   for (const reason of ['reload', 'new', 'resume', 'fork', 'startup']) { emit('session_start', { reason }); assert.match(plain(card.render(100)), /Subagent workflow/); assert.equal(terminal.size, 2); }
   emit('session_shutdown'); assert.equal(terminal.size, 0); assert.match(plain(card.render(100)), /const step499/);
   emit('session_start'); card.render(100);
@@ -137,7 +149,6 @@ try {
   dispose(); disposeThinking(); assert.deepEqual({ render: AssistantMessageComponent.prototype.render, mouse: AssistantMessageComponent.prototype.handleMouse, update: AssistantMessageComponent.prototype.updateContent }, native);
   assert.equal(JSON.stringify(branch), exactMessage, 'recorded assistant message and transcript stay exact');
   assert.deepEqual(readReplyWorkflowScript(sessionManager, 'workflow-call'), scriptBefore, 'installed workflow executor reads the same original script after display interactions');
-  const unsupported = registerModernWorkflows(pi, mode, '9.0.0'); assert.notEqual(AssistantMessageComponent.prototype.render, native.render); unsupported(); assert.equal(AssistantMessageComponent.prototype.render, native.render);
   // The opposite disposal order also restores the complete native method chain.
   const reverseThinking = registerModernThinking(pi, mode), reverseWorkflow = registerModernWorkflows(pi, mode);
   emit('session_start'); card.render(100); reverseThinking(); reverseWorkflow();

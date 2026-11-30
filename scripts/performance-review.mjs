@@ -161,7 +161,7 @@ export function makeProjectionFixture(turnCount, enabled) {
     getAllTools: () => [], registerCommand: (name, definition) => commands.set(name, definition), registerShortcut() {},
   };
   const modeProjection = createDisplayMode(enabled);
-  const workControls = registerWorkStrip(piProjection, modeProjection, VERSION), dispose = workControls.dispose;
+  const workControls = registerWorkStrip(piProjection, modeProjection), dispose = workControls.dispose;
   registerFoldCommand(piProjection, modeProjection, workControls);
   // This partial-registration benchmark supplies the cache boundary owned by index.ts.
   clearDisplayLineCache?.();

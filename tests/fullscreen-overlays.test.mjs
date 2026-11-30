@@ -114,13 +114,6 @@ for (const overrides of [
   assert.equal(screen.compositeOverlays, before, 'unsupported native seams are unchanged');
   dispose?.();
 }
-const future = fixture().screen;
-const futureOriginal = future.compositeOverlays;
-const futureCleanup = installFullscreenOverlayGuard(future, 'future');
-assert.notEqual(future.compositeOverlays, futureOriginal, 'compatible future runtimes use the same seam');
-futureCleanup();
-assert.equal(future.compositeOverlays, futureOriginal);
-
 const switched = fixture();
 const regular = new tui.TuiMainScreen(switched.screen.terminal, false);
 regular.requestRender = () => {};

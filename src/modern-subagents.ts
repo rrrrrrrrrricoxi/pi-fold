@@ -1,15 +1,15 @@
-const shortName = (name: string) => name.split("__").at(-1) || name;
+import { isSubagentTool } from "./tool-contracts.ts";
 const label = (value: unknown) => typeof value === "string" ? value.slice(0, 72).replace(/[\uD800-\uDBFF]$/, "").replace(/[\x00-\x1f\x7f-\x9f]|\p{Cf}/gu, " ").trim() : "";
-export const compactSubagent = (name: string) => /^(?:subagents?(?:_|$)|contact_supervisor$)/i.test(shortName(name));
-export const subagentDecision = (name: string, args: any) => shortName(name) === "contact_supervisor" && ["need_decision", "interview_request"].includes(args?.reason);
+export const compactSubagent = isSubagentTool;
+export const subagentDecision = (name: string, args: any) => name === "contact_supervisor" && ["need_decision", "interview_request"].includes(args?.reason);
 
 /** Summarize only recorded contracts. Tool completion does not establish child completion. */
 export function subagentTitle(name: string, args: any, result: any, status: string): string {
-  const short = shortName(name), details = result?.details;
+  const details = result?.details;
   const failed = status === "failed" || result?.isError;
   const waiting = !result || status === "running" || status === "pending";
   const phase = status === "pending" ? "Preparing" : "Running";
-  if (short === "contact_supervisor") {
+  if (name === "contact_supervisor") {
     const decision = subagentDecision(name, args);
     const title = decision ? "Supervisor decision" : "Supervisor update";
     const state = failed ? "✗ Failed" : waiting ? decision ? "Pending" : phase
@@ -17,8 +17,8 @@ export function subagentTitle(name: string, args: any, result: any, status: stri
       : ["need_decision", "interview_request"].includes(details?.reason) && typeof details?.requestId === "string" ? "Reply recorded" : "Result recorded";
     return `${title} · ${state}`;
   }
-  const supervisor = short === "subagent_supervisor";
-  const action = label(args?.action) || (supervisor ? "request" : ["subagent", "subagents"].includes(short) ? "launch" : label(short.replace(/^subagents?_/, "")));
+  const supervisor = name === "subagent_supervisor";
+  const action = label(args?.action) || (supervisor ? "request" : ["subagent", "subagents"].includes(name) ? "launch" : label(name.replace(/^subagents?_/, "")));
   // Targets such as run/request UUIDs and arbitrary messages belong in Details.
   const agent = label(details?.agent ?? args?.agent);
   const topic = action === "guide" ? label(args?.options?.topic) : "";

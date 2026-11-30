@@ -7,7 +7,7 @@ import { richTextRows } from './modern-rich-text.ts';
 import { recordedPaneHeight } from './modern-recorded-pane.ts';
 import { chainNativeMethod } from './native-method-chain.ts';
 
-const { AssistantMessageComponent, VERSION } = Pi;
+const { AssistantMessageComponent } = Pi;
 const { Container, Markdown, MouseRegion, Spacer, Text, matchesKey, truncateToWidth } = Tui;
 
 export type WorkflowFence = { start: number; end: number; source: string; summary: string };
@@ -107,7 +107,7 @@ type Card = { id: number; component: any; sources: string[]; fences: WorkflowFen
 /** The public Markdown transformer cannot return components or identify a card.
  * This isolated 1.3.0 seam substitutes display children only during native render.
  * Native messages, Markdown sources, updateContent, and execution remain untouched. */
-export function registerModernWorkflows(pi: ExtensionAPI, mode: DisplayMode, _version = VERSION): () => void {
+export function registerModernWorkflows(pi: ExtensionAPI, mode: DisplayMode): () => void {
   const owner = Symbol.for('compact-renderer:workflow-registration:v1'), shared = globalThis as any;
   shared[owner]?.();
   const proto = AssistantMessageComponent?.prototype as any;
@@ -190,7 +190,8 @@ export function registerModernWorkflows(pi: ExtensionAPI, mode: DisplayMode, _ve
   };
   const subscriptions: (() => void)[] = [];
   for (const event of ['session_start', 'session_tree', 'session_compact'] as const) subscriptions.push(pi.on(event, reset));
-  subscriptions.push(pi.on('session_before_switch', clear), pi.on('session_shutdown', clear), pi.on('ui_prompt_start', release));
+  // Before-switch can be cancelled; committed shutdown owns teardown.
+  subscriptions.push(pi.on('session_before_switch', () => { release(); redraw?.(); }), pi.on('session_shutdown', clear), pi.on('ui_prompt_start', release));
   subscriptions.push(pi.events.on('compact-renderer:focus:v1', (event: any) => { if (event?.owner !== 'workflows') release(); }));
   subscriptions.push(pi.events.on('compact-renderer:disclosures:v1', (request: any) => {
     if (disposed || !active || !mode.isEnabled()) return;

@@ -119,6 +119,35 @@ for (const appearance of ['dark', 'light']) for (const suffix of ['Review the sa
   } finally { f.dispose(); assert.equal(f.inputs.size, 0); }
 }
 
+// A cancelled switch emits no shutdown or new session_start. Preserve the
+// current skill card and its input registration until departure is committed.
+{
+  const f = fixture();
+  try {
+    const submission = f.user(envelope());
+    const skill = submission.rows.find(row => row instanceof core.SkillInvocationMessageComponent);
+    const user = submission.rows.find(row => row instanceof core.UserMessageComponent);
+    const gap = submission.rows[submission.rows.indexOf(user) - 1];
+    f.event('session_start');
+    const choice = f.choices().find(item => item.kind === 'Skill');
+    choice.focus();
+    f.event('session_before_switch', { reason: 'resume', targetSessionFile: '/synthetic/cancelled.jsonl' });
+    assert.match(skill.render(80).map(stripAnsi).join('\n'), /\/skill:fixture-review/, 'cancelled switch retains the combined card');
+    assert.deepEqual(user.render(80), [], 'cancelled switch retains the paired user projection');
+    assert.deepEqual(gap.render(80), [], 'cancelled switch retains the paired spacing');
+    assert.equal(f.key('\r'), false, 'switch attempt releases existing inspection focus');
+    f.choices().find(item => item.kind === 'Skill').focus();
+    assert.equal(f.key('\r'), true, 'inspection remains usable when the switch is cancelled');
+    // Both supported native runtimes emit shutdown only after the switch commits.
+    f.event('session_shutdown', { reason: 'resume' });
+    assert.match(skill.render(80).map(stripAnsi).join('\n'), /\[skill\]/, 'committed departure restores native skill rendering');
+    assert.ok(user.render(80).length > 0, 'committed departure restores the paired user');
+    assert.ok(gap.render(80).length > 0, 'committed departure restores native spacing');
+    assert.equal(skill[projectedChildren], undefined);
+    assert.equal(f.inputs.size, 0, 'committed departure releases all input listeners');
+  } finally { f.dispose(); }
+}
+
 // The existing long-user disclosure renders inside the blue combined card;
 // its mouse and inspection targets retain the original native user component.
 {

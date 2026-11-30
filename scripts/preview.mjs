@@ -13,15 +13,10 @@ export async function createPreview() {
   const agentRoot = path.resolve(process.env.PI_INSTALL_ROOT || path.join(runtimePath, 'node_modules/@earendil-works/pi-coding-agent'));
   const tuiPath = createRequire(path.join(agentRoot, 'package.json')).resolve('@earendil-works/pi-tui');
   const promptJump = process.env.PI_PROMPT_JUMP_PATH ? path.resolve(process.env.PI_PROMPT_JUMP_PATH) : undefined;
-  const questionCandidates = process.env.PI_QUESTIONS_PATH ? [path.resolve(process.env.PI_QUESTIONS_PATH)] : [
-    path.join(hostHome, '.local/state/pi-config/current/packages/pi-questions/index.ts'),
-    path.join(runtimePath, 'node_modules/pi-questions/index.ts'),
-    path.join(hostHome, 'Code/pi-config/packages/pi-questions/index.ts'),
-  ];
-  let questionsPath;
-  for (const candidate of questionCandidates) {
-    if (await fs.stat(candidate).then(stat => stat.isFile(), () => false)) { questionsPath = candidate; break; }
-  }
+  const questionCandidate = process.env.PI_QUESTIONS_PATH
+    ? path.resolve(process.env.PI_QUESTIONS_PATH)
+    : path.join(runtimePath, 'node_modules/pi-questions/index.ts');
+  const questionsPath = await fs.stat(questionCandidate).then(stat => stat.isFile(), () => false) ? questionCandidate : undefined;
   if (process.env.PI_QUESTIONS_PATH && !questionsPath) throw new Error('PI_QUESTIONS_PATH must point to an existing pi-questions/index.ts.');
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-fold-preview-'));
   const agentDir = path.join(temporary, '.pi/agent'), cwd = path.join(temporary, 'fixture');

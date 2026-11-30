@@ -136,6 +136,8 @@ try {
   // Reuse recorded tool IDs in the replacement session. Detached rows must not
   // acquire that session's projection merely because their IDs still exist.
   event('session_before_switch');
+  invalidate(rows); assertCompactHistory(rows, 'canceled switch preserves the outgoing session');
+  event('session_shutdown', { reason: 'resume' });
   const replacement = core.SessionManager.inMemory('/synthetic-replacement');
   for (const entry of recorded.getBranch()) if (entry.type === 'message') replacement.appendMessage(entry.message);
   ctx.sessionManager = replacement; display.sessionManager = replacement;

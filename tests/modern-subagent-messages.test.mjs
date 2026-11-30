@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadSource, loadAgent, runtime, core, tui, themeModule, stripAnsi } from './test-runtime.mjs';
-const { registerModernSubagentMessages, installSubagentMessageAdapter, subagentMessageSummary } = await loadSource('./modern-subagent-messages.ts');
+const { registerModernSubagentMessages, subagentMessageSummary } = await loadSource('./modern-subagent-messages.ts');
 const { createDisplayMode } = await loadSource('./display-mode.ts');
 const { CustomEntryComponent } = await loadAgent('modes/interactive/components/custom-entry.js');
 const stock = await import(pathToFileURL(path.join(runtime, 'node_modules/pi-subagents/src/tui/subagent-messages.js')).href);
@@ -124,13 +124,22 @@ try {
   // Mouse inspection never captures editor keys.
   const inner = mounted[0].customComponent; inner.render(90); inner.handleMouse({ type: 'click', button: 'left', x: 2, y: 0 }); assert.equal(key('\r'), false);
   assert.equal(JSON.stringify([ask, completion, failed, reply]), originalData);
-  emit('session_before_switch'); assert.equal(terminal.size, 0); assert.match(plain(runners[0].getMessageRenderer(ask.customType)(ask, { expanded: false }, themeModule.theme).render(90)), /native message/);
+  const beforeCancelledSwitch = mounted[0].render(90), retainedChoices = choices();
+  emit('session_before_switch', { reason: 'resume' });
+  assert.equal(terminal.size, 1, 'a cancelled switch retains the subagent input handler');
+  assert.deepEqual(mounted[0].render(90), beforeCancelledSwitch, 'a cancelled switch preserves the current subagent pane');
+  assert.deepEqual(choices().map(choice => choice.id), retainedChoices.map(choice => choice.id), 'a cancelled switch preserves inspection identities');
+  choices()[0].focus(); assert.equal(key('\r'), true, 'subagent inspection still works after cancellation');
+  emit('session_before_switch', { reason: 'resume' });
+  assert.equal(key('\r'), false, 'a switch attempt releases subagent keyboard focus');
+  emit('session_shutdown', { reason: 'resume' });
+  assert.equal(terminal.size, 0, 'committed shutdown releases subagent input');
+  assert.match(plain(mounted[0].render(90)), /native message/, 'committed shutdown restores retained native message rendering');
+  assert.match(plain(runners[0].getMessageRenderer(ask.customType)(ask, { expanded: false }, themeModule.theme).render(90)), /native message/, 'committed shutdown restores native renderer resolution');
   emit('session_start'); assert.equal(terminal.size, 1);
   emit('session_shutdown'); assert.equal(terminal.size, 0);
   dispose(); dispose(); assert.equal(core.ExtensionRunner.prototype.getMessageRenderer, originalMethods.message); assert.equal(core.ExtensionRunner.prototype.getEntryRenderer, originalMethods.entry);
   assert.match(plain(largeCard.render(60)), /native message/);
-  { const cleanup = installSubagentMessageAdapter(() => {}, '9.0.0'); assert.equal(typeof cleanup, 'function'); cleanup(); }
-  { const cleanup = installSubagentMessageAdapter(() => {}, '1.1.0'); assert.equal(typeof cleanup, 'function'); cleanup(); }
   dispose = registerModernSubagentMessages(pi, mode); emit('session_start');
   const staleDispose = dispose; dispose = registerModernSubagentMessages(pi, mode); assert.equal(terminal.size, 0); emit('session_start'); staleDispose(); assert.equal(terminal.size, 1);
   console.log('modern subagent messages: native resolution, exact fallback, replies, lifecycle, inspection and bounded content passed');

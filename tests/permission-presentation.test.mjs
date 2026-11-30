@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertCardBackground, backgroundCells, themeModule as nativeTheme, stripAnsi } from './test-runtime.mjs';
+import { agentRoot, tuiRoot, assertCardBackground, backgroundCells, themeModule as nativeTheme, stripAnsi } from './test-runtime.mjs';
 
-const runtime = process.env.PI_RUNTIME || path.join(homedir(), '.local/state/pi-config/current/runtime');
-const root = process.env.PI_INSTALL_ROOT || path.join(runtime, 'node_modules/@earendil-works/pi-coding-agent');
+const root = agentRoot;
 const require = createRequire(path.join(root, 'package.json'));
-const tuiPath = require.resolve('@earendil-works/pi-tui');
+const tuiPath = path.join(tuiRoot, 'dist/index.js');
 const { visibleWidth, TuiAltScreen, Container, Text, getKeybindings, setKeybindings } = await import(pathToFileURL(tuiPath));
 const { createEventBus } = await import(pathToFileURL(path.join(root, 'dist/core/event-bus.js')));
 const { createJiti } = require('jiti');
@@ -182,9 +180,12 @@ assert.equal(await pending.result, false, 'abort denies and closes pending dialo
 pending = f.request(); f.setEnabled(false);
 assert.equal(await pending.result, false, 'disable cancels a pending dialog without fallback');
 f.setEnabled(true);
-for (const event of ['session_switch', 'session_tree', 'session_compact', 'session_shutdown']) {
+for (const event of ['session_start', 'session_switch', 'session_tree', 'session_compact', 'session_shutdown']) {
   pending = f.request();
-  for (const callback of f.hooks.get(event)) callback();
+  for (const callback of f.hooks.get(event) || []) callback();
+  assert.match(f.component.render(80).join('\n'), /Approval required/);
+  // A stale Allow event after a committed transition must never approve work.
+  f.component.handleInput('\x1b[A'); f.component.handleInput('\r');
   assert.equal(await pending.result, false, `${event} closes pending approval`);
 }
 pending = f.request(); dispose(); disposeDuplicate();

@@ -12,42 +12,19 @@ import { acquireSubagentProjection, hiddenSubagent } from "./modern-subagent-gro
 import { compactSubagent, subagentDecision, subagentTitle } from "./modern-subagents.ts";
 import { compactToolImages, installModernToolImages, type ToolImageView } from "./modern-tool-images.ts";
 import { groupIntent } from "./action-intent.ts";
+import { type ToolStatus, compactLabel as clean, toolStatus, groupableToolStatuses, isQuestionTool as question, isNativeSubagentTool } from "./tool-contracts.ts";
+export { toolStatus } from "./tool-contracts.ts";
 
 const { Text, truncateToWidth } = Tui;
 const getLanguageFromPath = typeof Pi.getLanguageFromPath === "function" ? Pi.getLanguageFromPath : () => undefined;
 
 type Context = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
-type Status = "pending" | "running" | "success" | "failed" | "cancelled" | "unavailable" | "unanswered" | "answered" | "notice";
-type Node = { id: string; name: string; args: any; epoch: number; status: Status; result?: any; images: number; note?: string; pane?: ToolPane; code?: CodePane; group?: Group; native: NativeToolOwner; invalidate?: () => void; nativeExpanded?: boolean; rendererAttached?: boolean; revision: number; lastPartial?: boolean; lastError?: boolean };
+type Node = { id: string; name: string; args: any; epoch: number; status: ToolStatus; result?: any; structuredResult?: any; images: number; note?: string; pane?: ToolPane; code?: CodePane; group?: Group; native: NativeToolOwner; invalidate?: () => void; nativeExpanded?: boolean; rendererAttached?: boolean; revision: number; lastPartial?: boolean; lastError?: boolean };
 type Group = { members: Node[]; pane: ToolPane; signature: string };
 const shortName = (name: string) => name.split("__").at(-1) || name;
-export const isNativeSubagent = (name: string) => /^(?:subagents?(?:_|$)|fleet(?:_|$))/i.test(shortName(name));
+export const isNativeSubagent = isNativeSubagentTool;
 const usesNativePresentation = (name: string) => isNativeSubagent(name) && !compactSubagent(name);
-const clean = (value: unknown) => String(value ?? "").slice(0, 240).replace(/[\uD800-\uDBFF]$/, "").replace(/[\x00-\x1f\x7f-\x9f]|\p{Cf}/gu, " ").trim();
-const question = (name: string) => shortName(name) === "ask_user_question";
 const json = (value: any) => { try { return JSON.stringify(value, null, 2) ?? "null"; } catch { return "[value could not be serialized]"; } };
-export function toolStatus(name: string, result: any, partial = false, error = false): { status: Status; note?: string } {
-  if (error || result?.isError) return { status: "failed" };
-  if (compactSubagent(name) && result?.details?.steering?.state === "failed") return { status: "failed" };
-  if (partial) return { status: "running" };
-  const details = result?.details;
-  if (compactSubagent(name) && details?.steering?.state === "partial") return { status: "notice", note: "Partial steering result" };
-  if (question(name)) {
-    if (error || result?.isError) return { status: "failed" };
-    const status = details?.status;
-    if (status === "answered") return { status: Array.isArray(details.answers) && details.answers.length ? "answered" : "unanswered" };
-    if (["cancelled", "unavailable"].includes(status)) return { status };
-    return { status: "unanswered" };
-  }
-  if (error || result?.isError) return { status: "failed" };
-  if (["bash", "powershell"].includes(name) && typeof details?.exitCode === "number" && details.exitCode !== 0) return { status: "failed" };
-  if (name === "codemode" && Array.isArray(details?.calls)) {
-    if (details.calls.some((call: any) => ["started", "running", "unavailable"].includes(call.status))) return { status: "notice", note: "Nested action remains unresolved" };
-  }
-  // Unknown tools own their status contracts. A recorded non-success status is visible, never ✓ Completed.
-  if (typeof details?.status === "string" && !["success", "ok", "completed"].includes(details.status)) return { status: "notice", note: `Recorded status: ${clean(details.status)}` };
-  return { status: "success" };
-}
 /** Labels describe recorded operations, never infer a script's business purpose. */
 export function shellOperation(command: unknown): string {
   if (typeof command !== "string" || !command.length) return "Shell command";
@@ -182,6 +159,10 @@ function* actionDetails(node: Node): Generator<PaneContent> {
   const details = node.result?.details;
   const emptyDetails = details !== null && typeof details === "object" && !Array.isArray(details) && Object.keys(details).length === 0;
   if (details !== undefined && !emptyDetails) { yield { text: "Metadata", kind: "section" }; yield* recordedValues(details, 0, new Set(), { diff: "diff", code: "javascript" }); }
+  if (node.structuredResult !== undefined) {
+    yield { text: "Structured result", kind: "section" };
+    yield* recordedValues(node.structuredResult);
+  }
 }
 
 function knownFailure(node: Node): { code: string; label: string } | undefined {
@@ -221,11 +202,10 @@ function failureLabel(node: Node): string {
   const known = knownFailure(node);
   const details = node.result?.details;
   // Only compact structured identifiers belong in a heading. Keep free text in Details.
-  const identifier = [details?.failureReason, details?.code].find(value =>
+  const identifiers = [details?.failureReason, details?.code].filter((value): value is string =>
     typeof value === "string" && value.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/i.test(value));
-  const reason = known?.label ?? identifier?.replaceAll("_", " ").toLowerCase();
-  const parts = reason ? [reason] : [];
-  if (details?.status === "unknown") parts.push(details.code === "commit_receipt_missing" ? "commit unconfirmed" : "outcome unknown");
+  const parts = [...new Set([known?.label, ...identifiers.map(value => value.replaceAll("_", " ").toLowerCase())].filter(Boolean))];
+  if (details?.status === "unknown") parts.push("outcome unknown");
   if (parts.length) {
     const label = parts.join(" · ");
     return label[0].toUpperCase() + label.slice(1);
@@ -255,6 +235,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
       typeof pi.events?.on !== 'function' || typeof pi.events?.emit !== 'function' || typeof truncateToWidth !== 'function') return () => {};
   const subagents = options.subagents !== false ? acquireSubagentProjection(pi) : undefined;
   let disposed = false;
+  let groupedStatuses = new Map<string, Set<string>>();
   let epoch = 0;
   let nodes = new Map<string, Node>();
   let groups = new Map<string, Group>();
@@ -283,10 +264,11 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
     pi.events.emit("compact-renderer:focus:v1", { owner: "tools", label: pane.title,
       target: (component: any) => component instanceof DynamicComponent && (component.owner && subagentView(component.owner)?.pane || component.owner?.group?.pane || component.owner?.code || component.owner?.pane) === pane });
   };
+  const actionLabel = (node: Node) => toolLabel(node.name, node.args) + (node.status === "success" && node.note ? ` · ${node.note}` : "");
   const action = (node: Node): PaneAction => node.code ? {
     id: node.id, label: `codemode · ${node.code.content.intent}${node.code.content.calls.length ? ` · ${node.code.content.calls.length} nested call${node.code.content.calls.length === 1 ? "" : "s"}` : ""}` + indicators(node),
     sections: () => [], rows: (width, theme) => node.code!.contentRows(width, theme, true),
-  } : ({ id: node.id, label: toolLabel(node.name, node.args) + indicators(node), sections: () => sections(node), ...(question(node.name) ? {} : { details: () => actionDetails(node) }) });
+  } : ({ id: node.id, label: actionLabel(node) + indicators(node), sections: () => sections(node), ...(question(node.name) ? {} : { details: () => actionDetails(node) }) });
   const refreshGroups = () => {
     let run: Node[] = [];
     let transferredFocus: ToolPane | undefined;
@@ -304,7 +286,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
         group.pane.selected = Math.min(group.pane.selected, run.length - 1);
         group.pane.reset();
         group.signature = signature;
-        group.pane.title = run.length === 1 ? toolLabel(run[0].name, run[0].args) : `${run.length} actions · ${groupIntent(run, "brief")} · ${groupCounts(run)}`;
+        group.pane.title = run.length === 1 ? actionLabel(run[0]) : `${run.length} actions · ${groupIntent(run, "brief")} · ${groupCounts(run)}`;
         if (run.some(node => node.result?.details?.truncation?.truncated || node.result?.details?.truncated)) group.pane.title += " · output truncated";
         if (run.some(node => node.result?.details?.fullOutputPath)) group.pane.title += " · full output saved";
         if (run.some(node => node.result?.details?.warning || node.result?.details?.warnings?.length)) group.pane.title += " · warning recorded";
@@ -343,9 +325,14 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   const record = (node: Node, result: any, partial: boolean, error: boolean, force = false) => {
     if (node.code && !force && node.result?.content === result?.content && node.result?.details === result?.details && node.lastPartial === partial && node.lastError === error) { node.result = result; return; }
     node.lastPartial = partial; node.lastError = error;
-    const next = node.code ? { status: (error || result?.isError ? "failed" : partial ? "running" : "success") as Status, note: undefined } : toolStatus(node.name, result, partial, error);
-    const changed = force || node.result?.content !== result?.content || node.result?.details !== result?.details || node.status !== next.status || node.note !== next.note;
+    const next = toolStatus(node.name, result, partial, error, groupedStatuses);
+    // Native renderer callbacks carry only content/details. Events and replay
+    // provide the authoritative envelope, including an explicitly absent value.
+    const structured = Object.getOwnPropertyDescriptor(result || {}, "structuredContent");
+    const structuredResult = structured && "value" in structured ? structured.value : force ? undefined : node.structuredResult;
+    const changed = force || node.result?.content !== result?.content || node.result?.details !== result?.details || node.status !== next.status || node.note !== next.note || node.structuredResult !== structuredResult;
     node.result = result; node.note = next.note; node.status = next.status;
+    node.structuredResult = structuredResult;
     if (!changed) return;
     node.images = Array.isArray(result?.content) ? result.content.reduce((count: number, block: any) => count + (block?.type === "image" ? 1 : 0), 0) : 0;
     node.revision++; node.pane?.reset();
@@ -356,7 +343,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   };
   const observeMessage = (message: any) => {
     if (message?.role === "assistant") {
-      if (message.errorMessage || message.content?.some((block: any) => block.type === "text" && block.text?.trim())) epoch++;
+      if (message.errorMessage || ["error", "aborted", "length"].includes(message.stopReason) || message.content?.some((block: any) => block.type === "text" && block.text?.trim())) epoch++;
       for (const call of message.content ?? []) if (call.type === "toolCall") {
         if (usesNativePresentation(call.name)) { epoch++; continue; }
         if (question(call.name)) epoch++;
@@ -378,6 +365,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   };
   const clear = () => reset(true);
   const attach = (_event: any, ctx: any) => {
+    groupedStatuses = groupableToolStatuses((pi.getSettings?.() as { piFold?: { groupableStatuses?: unknown } } | undefined)?.piFold?.groupableStatuses);
     // Native reload replays chat through this new registration before session_start.
     // Those rows belong to this session; reconnect them after rebuilding history.
     // Later transitions must still retire detached rows, including reused tool IDs.
@@ -407,7 +395,6 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   };
   const on = (event: string, callback: any) => { const off = (pi.on as any)(event, callback); if (typeof off === "function") subscriptions.push(off); };
   for (const event of ["session_start", "session_tree", "session_compact"]) on(event, attach);
-  on("session_before_switch", clear);
   on("session_shutdown", clear);
   on("ui_prompt_start", () => { release(); redraw(); });
   on("message_end", (event: any) => { if (!disposed && !rebuilding) { observeMessage(event.message); refreshGroups(); redraw(); } });
@@ -476,7 +463,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
       if (compactSubagent(name)) node.pane.title = subagentTitle(name, node.args, node.result, node.status) + indicators(node);
       else if (question(name)) node.pane.title = questionTitle(node);
       else {
-        const parts = [toolLabel(name, node.args)];
+        const parts = [actionLabel(node)];
         if (node.images) parts.push(`${node.images} image${node.images === 1 ? "" : "s"}`);
         if (node.status === "failed") parts.push(`✗ ${failureLabel(node)}`);
         else if (node.status !== "success") parts.push(`… ${node.note || node.status[0].toUpperCase() + node.status.slice(1)}`);

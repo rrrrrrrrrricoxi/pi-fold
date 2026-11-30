@@ -4,7 +4,6 @@ import { recordedPaneHeight } from './modern-recorded-pane.ts';
 import { recordedValues } from './modern-tool-content.ts';
 import { compactSubagent, subagentDecision, subagentTitle } from './modern-subagents.ts';
 
-const short = (name: string) => name.split('__').at(-1) || name;
 const clean = (value: unknown) => typeof value === 'string' ? value.slice(0, 72).replace(/[\p{Cc}\p{Cf}]/gu, ' ') : '';
 export const hiddenSubagent = Symbol.for('compact-renderer:subagent-hidden:v1');
 type Row = { key: string; kind: 'tool' | 'message' | 'entry'; source: any; name?: string; args?: any; result?: any; failed?: boolean; pending?: boolean; revision?: number; raw?: any; group?: ProjectionGroup };
@@ -14,14 +13,14 @@ const stamp = (value: any) => typeof value === 'string' && Number.isFinite(Date.
 const requestId = (d: any) => typeof d?.requestId === 'string' && d.requestId && (!d.id || d.id === d.requestId) ? d.requestId : undefined;
 const textContent = (source: any) => typeof source.content === 'string' || Array.isArray(source.content) && source.content.every((b: any) => b.type === 'text' && typeof b.text === 'string');
 const request = (r: Row) => textContent(r.source || {}) && typeof r.source?.details?.agent === 'string' && r.kind === 'message' && r.source.customType === 'subagent_supervisor_request' && ['need_decision', 'interview_request'].includes(r.source.details?.reason) ? requestId(r.source.details) : undefined;
-const reply = (r: Row) => textContent(r.result || {}) && r.kind === 'tool' && short(r.name || '') === 'subagent_supervisor' && r.args?.action === 'reply' && !r.failed && !r.pending && (!r.result?.details?.status || ['success', 'ok', 'completed'].includes(r.result.details.status)) && typeof r.result?.details?.replyTo === 'string' && (!r.args.replyTo || r.args.replyTo === r.result.details.replyTo) && (!r.args.requestId || r.args.requestId === r.result.details.replyTo) ? r.result.details.replyTo : undefined;
+const reply = (r: Row) => textContent(r.result || {}) && r.kind === 'tool' && r.name === 'subagent_supervisor' && r.args?.action === 'reply' && !r.failed && !r.pending && (!r.result?.details?.status || ['success', 'ok', 'completed'].includes(r.result.details.status)) && typeof r.result?.details?.replyTo === 'string' && (!r.args.replyTo || r.args.replyTo === r.result.details.replyTo) && (!r.args.requestId || r.args.requestId === r.result.details.replyTo) ? r.result.details.replyTo : undefined;
 const answer = (r: Row) => r.kind === 'entry' && r.source.customType === 'subagent_supervisor_reply' && typeof r.source.data?.message === 'string' && typeof r.source.data?.agent === 'string' ? requestId(r.source.data) : undefined;
 const agents = (r: Row): string[] => r.kind === 'tool' ? [r.result?.details?.agent ?? r.args?.agent].filter(x => typeof x === 'string') : r.kind === 'entry' ? [r.source.data?.agent].filter(x => typeof x === 'string') : r.source.details?.runs?.map((x: any) => x.agent) || [r.source.details?.agent].filter(x => typeof x === 'string');
-const guide = (r: Row) => r.kind === 'tool' && ['subagent', 'subagents'].includes(short(r.name || '')) && r.args?.action === 'guide';
+const guide = (r: Row) => r.kind === 'tool' && ['subagent', 'subagents'].includes(r.name || '') && r.args?.action === 'guide';
 const routine = (r: Row) => {
   const results = r.result?.details?.results;
   if (Array.isArray(results) && results.some((x: any) => !x || x.error || typeof x.exitCode === 'number' && x.exitCode !== 0 || x.detached || x.interrupted || x.timedOut || x.stopped || x.outputPartial || x.turnBudgetExceeded || x.toolBudgetBlocked || x.structuredOutputFailed || x.execution && x.execution.status !== 'completed')) return false;
-  if (r.kind === 'tool') return ['subagent', 'subagents'].includes(short(r.name || '')) && ['launch', 'resume', 'status', 'pending', 'list', 'steer', 'guide'].includes(r.args?.action || 'launch') && compactSubagent(r.name || '') && !r.pending && !r.failed && !subagentDecision(r.name || '', r.args) && short(r.name || '') !== 'contact_supervisor' && short(r.name || '') !== 'subagent_supervisor' && !['partial', 'failed'].includes(r.result?.details?.steering?.state) && (!r.result?.details?.status || ['success', 'ok', 'completed'].includes(r.result.details.status)) && !r.result?.content?.some((b: any) => b.type !== 'text');
+  if (r.kind === 'tool') return ['subagent', 'subagents'].includes(r.name || '') && ['launch', 'resume', 'status', 'pending', 'list', 'steer', 'guide'].includes(r.args?.action || 'launch') && compactSubagent(r.name || '') && !r.pending && !r.failed && !subagentDecision(r.name || '', r.args) && r.name !== 'contact_supervisor' && r.name !== 'subagent_supervisor' && !['partial', 'failed'].includes(r.result?.details?.steering?.state) && (!r.result?.details?.status || ['success', 'ok', 'completed'].includes(r.result.details.status)) && !r.result?.content?.some((b: any) => b.type !== 'text');
   const d = r.source.details;
   return r.kind === 'message' && (r.source.customType === 'subagent-notify' && Array.isArray(d?.runs) && d.runs.length > 0 && d.runs.every((x: any) => typeof x.agent === 'string' && x.status === 'completed') || r.source.customType === 'subagent_supervisor_request' && d?.reason === 'progress_update' && typeof d.agent === 'string') && (typeof r.source.content === 'string' || Array.isArray(r.source.content) && r.source.content.every((b: any) => b.type === 'text' && typeof b.text === 'string'));
 };
@@ -149,7 +148,7 @@ export function acquireSubagentProjection(pi: ExtensionAPI): Shared {
   const subscriptions: (() => void)[] = [];
   const reset = (_event: any, ctx: any) => { manager = ctx.sessionManager; last = undefined; length = -1; leaf = Symbol(); projection.clear(); sync(); };
   for (const event of ['session_start', 'session_tree', 'session_compact']) subscriptions.push((pi.on as any)(event, reset));
-  for (const event of ['session_before_switch', 'session_shutdown']) subscriptions.push((pi.on as any)(event, () => { manager = undefined; projection.clear(); length = -1; }));
+  subscriptions.push((pi.on as any)('session_shutdown', () => { manager = undefined; projection.clear(); length = -1; }));
   for (const event of ['message_start', 'message_update', 'message_end']) subscriptions.push((pi.on as any)(event, (event: any) => { sync(); projection.observe(event.message); }));
   subscriptions.push(pi.on('tool_execution_start', (event: any) => { if (!event.parentToolCallId) { sync(); projection.start(event.toolCallId, event.toolName, event.args); } }));
   subscriptions.push(pi.on('tool_execution_end', (event: any) => { if (!event.parentToolCallId) { sync(); projection.end(event.toolCallId, event.toolName, event.result, event.isError); } }));

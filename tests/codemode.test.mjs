@@ -16,7 +16,6 @@ assert.ok(stylePane.render(100)[0].includes(themeModule.theme.fg('muted', ' · R
 assert.ok(stylePane.render(100)[0].includes(themeModule.theme.fg('warning', ' · 1 nested error')), 'nested warning keeps its distinct color');
 stylePane.tone = 'error'; assert.match(stylePane.render(100)[0], /\x1b\[1m/, 'failed codemode retains its weight');
 const { ToolExecutionComponent } = await loadAgent('modes/interactive/components/tool-execution.js');
-const { installModernToolImages } = await loadSource('./modern-tool-images.ts');
 const { codemodeRenderers } = await loadAgent('extensions/codemode/renderer.js');
 const { readRenderers } = await loadAgent('core/tools/renderers/read.js');
 const hooks = new Map(), bus = new Map(); let resolver, input;
@@ -26,8 +25,6 @@ const pi = {
  events: { on(name, fn) { bus.set(name, fn); return () => bus.delete(name); }, emit(name, data) { bus.get(name)?.(data); } },
 };
 const originalToolRender=ToolExecutionComponent.prototype.render;
-{ const cleanup = installModernToolImages('1.5.0'); assert.equal(typeof cleanup, 'function'); cleanup(); }
-assert.equal(ToolExecutionComponent.prototype.render,originalToolRender);
 const mode = createDisplayMode(), dispose = registerModernTools(pi, mode);
 const ctx = { hasUI: true, sessionManager: { getBranch: () => [] }, ui: { onTerminalInput(fn) { input = fn; return () => { input = undefined; }; } } };
 const event = (name, data = {}) => { for (const fn of hooks.get(name) || []) fn(data, ctx); };
@@ -149,7 +146,12 @@ try {
   assert.equal(code.render(140).length, endRows.length, 'paging back keeps the pane height');
   assert.equal(JSON.stringify(final), before);
   const running = create('codemode', 'code-clear', { code: 'text(1);' }, codemodeRenderers); running.markExecutionStarted(); running.updateResult({ ...result(''), details: { calls: [] } }, true);
-  assert.equal(intervals.size, 1); event('session_before_switch'); assert.equal(intervals.size, 0, 'session switch clears native owned timer');
+  assert.equal(intervals.size, 1); event('session_before_switch');
+  assert.equal(intervals.size, 1, 'a cancelled switch preserves the native owned timer');
+  assert.equal(typeof input, 'function', 'a cancelled switch preserves tool input handling');
+  event('session_shutdown', { reason: 'resume' });
+  assert.equal(intervals.size, 0, 'committed shutdown clears the native owned timer');
+  assert.equal(input, undefined, 'committed shutdown releases tool input handling');
   running.invalidate(); assert.equal(intervals.size, 0, 'stale renderer cannot restart owned timer'); event('session_start');
  } finally { for (const handle of intervals) originalClearInterval(handle); globalThis.setInterval = originalSetInterval; globalThis.clearInterval = originalClearInterval; }
  // Giant fixtures count actual formatted characters/calls, separately from revision aggregation.

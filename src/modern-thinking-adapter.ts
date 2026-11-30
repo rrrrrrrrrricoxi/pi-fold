@@ -2,7 +2,7 @@ import * as Pi from '@earendil-works/pi-coding-agent';
 import * as Tui from '@earendil-works/pi-tui';
 import { chainNativeMethod } from "./native-method-chain.ts";
 
-const { AssistantMessageComponent, VERSION } = Pi;
+const { AssistantMessageComponent } = Pi;
 const { Markdown, MouseRegion, Spacer, Text } = Tui;
 
 const thinkingComponentsSupported = [Markdown, MouseRegion, Spacer, Text].every(value => typeof value === 'function');
@@ -52,7 +52,7 @@ export function installModernThinkingAdapter(hooks: {
   render(component: any, width: number): string[] | undefined;
   mouse(component: any, event: any): any;
   clear(): void;
-}, _version = VERSION): (() => void) | undefined {
+}): (() => void) | undefined {
   const proto = AssistantMessageComponent?.prototype as any;
   if (!thinkingComponentsSupported || !proto || !["updateContent", "render", "setHideThinkingBlock"].every(key => typeof proto[key] === "function")) return;
   const owner = Symbol.for("compact-renderer:thinking-adapter:v1");

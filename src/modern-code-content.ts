@@ -1,3 +1,4 @@
+import { isCompletionStatus } from "./tool-contracts.ts";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { richTextRows } from "./modern-rich-text.ts";
 import { codeIntent } from "./action-intent.ts";
@@ -53,7 +54,7 @@ export class CodeContent {
     this.code = code; this.content = content; this.calls = calls ?? []; this.details = details; this.visibleContent = [];
     const status = data(details, "status"), warning = data(details, "warning"), warnings = data(details, "warnings");
     const hasWarnings = Array.isArray(warnings) ? warnings.length > 0 : !!warnings;
-    this.clean = !warning && !hasWarnings && (status === undefined || ["success", "ok", "completed"].includes(status));
+    this.clean = !warning && !hasWarnings && (status === undefined || isCompletionStatus(status));
     for (let i = 0; i < content.length; i++) {
       this.aggregateBlocks++;
       const block = data(content, String(i));

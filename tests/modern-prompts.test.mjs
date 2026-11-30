@@ -6,6 +6,7 @@ import { loadSource,core,themeModule,stripAnsi } from './test-runtime.mjs';
 const { registerModernPrompts,modernPromptTemplates,matchingModernPrompt,modernPromptSummary }=await loadSource('./modern-prompts.ts');
 const { installModernPromptAdapter }=await loadSource('./modern-prompts-adapter.ts');
 const { createDisplayMode }=await loadSource('./display-mode.ts');
+const { chainNativeMethod }=await loadSource('./native-method-chain.ts');
 const { UserMessageComponent }=core;
 const dir=mkdtempSync(join(tmpdir(),'compact-prompts-'));
 const path=join(dir,'fixture.md');
@@ -74,8 +75,16 @@ try{
   dispose=registerModernPrompts(pi,mode);emit('session_start',{type:'session_start',reason:'startup'});assert.match(plain(card),/prompt · \/fixture/);
   const staleDispose=dispose;dispose=registerModernPrompts(pi,mode);assert.equal(terminal.size,0,'replacement registration disposes the prior input listener');emit('session_start',{type:'session_start',reason:'startup'});assert.equal(terminal.size,1);staleDispose();assert.equal(terminal.size,1);
   assert.match(plain(card),/prompt · \/fixture/);dispose();
-  { const cleanup = installModernPromptAdapter({render(){},mouse(){}},'1.1.0'); assert.equal(typeof cleanup, 'function'); cleanup(); }
-  { const cleanup = installModernPromptAdapter({render(){},mouse(){}},'9.0.0'); assert.equal(typeof cleanup, 'function'); cleanup(); }
+  // Skill-prompt and work-strip adapters can wrap the same native method.
+  // Removing the inner prompt adapter must not leave it behind when the outer
+  // cooperating adapter later detaches.
+  const detachPrompt = installModernPromptAdapter({ render(_c, _m, original) { return original(); }, mouse() {} });
+  let outerRenders = 0;
+  const detachOuter = chainNativeMethod(UserMessageComponent.prototype, 'render', function(original, width) { outerRenders++; return original.call(this, width); });
+  detachPrompt();
+  plain(card); assert.equal(outerRenders, 1, 'the outer adapter survives inner prompt cleanup');
+  detachOuter();
+  assert.equal(UserMessageComponent.prototype.render, native.render, 'last detach restores the native method after inner prompt cleanup');
   const templates=modernPromptTemplates(commands);assert.equal(matchingModernPrompt(original,templates),'fixture');assert.equal(matchingModernPrompt('Unrelated prompt',templates),undefined);
   assert.equal(modernPromptTemplates([...commands,{source:'extension',name:'fixture'}]).length,0);
   assert.equal(modernPromptTemplates([{...commands[0],sourceInfo:{path:join(dir,'missing')}}]).length,0);

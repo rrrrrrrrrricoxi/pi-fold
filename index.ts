@@ -52,7 +52,7 @@ export default async function piFold(pi: ExtensionAPI): Promise<void> {
     if (compatibility.available('permissions')) disposers.push((await import('./src/permission-presentation.ts')).registerPermissionPresentation(pi, featureMode('permissions')));
     if (compatibility.available('subagents')) disposers.push((await import('./src/modern-subagent-messages.ts')).registerModernSubagentMessages(pi, featureMode('subagents')));
     const work: WorkStripControls = compatibility.available('work')
-      ? (await import('./src/work-strip.ts')).registerWorkStrip(pi, featureMode('work'), undefined, reason => compatibility.disable('work', reason))
+      ? (await import('./src/work-strip.ts')).registerWorkStrip(pi, featureMode('work'), reason => compatibility.disable('work', reason))
       : { dispose() {}, setExpanded: () => false, isShortcutEnabled: () => false, setShortcutEnabled() {} };
     disposers.push(work.dispose);
     disposers.push(registerFoldCommand(pi, mode, work, compatibility));
