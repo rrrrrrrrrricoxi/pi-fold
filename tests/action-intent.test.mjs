@@ -17,6 +17,21 @@ assert.equal(groupIntent([bash('cat README.md'), bash('git status'), bash('npm t
 assert.equal(groupIntent([bash('cat README.md && git status'), bash('git diff && npm test')]), 'Read files and check Git changes; and other actions', 'combine and deduplicate operations across shell groups');
 assert.equal(groupIntent([bash('cat README.md'), { name: 'unknown-secret-tool', args: {} }]), 'Read files and run tool actions');
 
+// SQL keywords inside quoted data or inner queries cannot label the outer operation.
+const sqlTool = 'mcp__fixture__run_sql_query';
+for (const query of [
+  "SELECT 'GROUP BY sample', [GROUP BY], COUNT(*) FROM sample",
+  "SELECT * FROM (SELECT category FROM sample GROUP BY category) sub",
+  "SELECT value FROM sample -- GROUP BY value",
+]) assert.equal(actionIntent(sqlTool, {query}), 'Query database rows');
+for (const query of ["SELECT value INTO archive FROM sample", "SELECT 1; DELETE FROM sample",
+  "SELECT * FROM (", "WITH sample AS (SELECT 1) SELECT * FROM sample", "SELECT '" + "x".repeat(10000)]) {
+  assert.equal(actionIntent(sqlTool, {query}), 'Run SQL');
+}
+assert.equal(actionIntent('nosql_search', {query: 'find records'}), 'Run tool actions');
+assert.equal(codeIntent({}, [{name: sqlTool, args: JSON.stringify({query: "SELECT category, COUNT(*) FROM sample GROUP BY category;"})}]),
+  'Summarize rows by group');
+
 const nested = [{ name: 'bash', args: JSON.stringify({ command: "jq '.records' records.json" }), status: 'ok' }, { name: 'bash', args: JSON.stringify({ command: 'gh pr checks 19' }), status: 'ok' }];
 assert.equal(codeIntent({ code: 'arbitrary JavaScript' }, nested), 'Inspect JSON records and check pull requests');
 assert.equal(codeIntent({ code: 'text("gh pr checks");' }, []), 'Run code');

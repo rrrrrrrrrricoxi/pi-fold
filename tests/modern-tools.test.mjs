@@ -966,6 +966,28 @@ if (existsSync(subagentRenderFile)) {
   }
   toggle(true);
 } else console.log('installed pi-subagents presentation check skipped: package unavailable');
+// Start a separate render budget for the SQL fixtures after the existing transcript.
+redraws = 0;
+event('message_end', { message: { role: 'user', content: 'SQL fixtures' } });
+const sql = 'SELECT category, COUNT(*) AS total FROM synthetic_rows GROUP BY category ORDER BY category';
+const sqlCard = make('mcp__fixture__run_sql_query', 'sql-heading', { query: sql });
+sqlCard.markExecutionStarted();
+assert.match(paint(sqlCard), /Summarize rows by group · running/, 'running grouped SQL receives an operation heading');
+sqlCard.updateResult(result('2 synthetic rows'));
+assert.match(paint(sqlCard), /Summarize rows by group/, 'successful grouped SQL keeps its operation heading');
+sqlCard.setExpanded(true);
+clickSingle(sqlCard, 3);
+assert.match(paint(sqlCard, 200), /Arguments/, 'the recorded SQL remains available in the details pane');
+assert.ok(paint(sqlCard, 200).includes(sql), 'expanded SQL details preserve the complete original query');
+event('message_end', { message: { role: 'user', content: 'next synthetic query' } });
+const ordinarySql = make('mssql_run_sql_query', 'sql-ordinary', { sql: 'SELECT value FROM synthetic_rows' });
+ordinarySql.markExecutionStarted();
+assert.match(paint(ordinarySql), /Query database rows · running/, 'ordinary running SQL receives a database query heading');
+ordinarySql.updateResult(result('1 synthetic row'));
+assert.match(paint(ordinarySql), /Query database rows/, 'ordinary successful SQL keeps its operation heading');
+const searchWithQuery = make('mcp__fixture__search', 'sql-search', { query: 'SELECT a matching phrase' });
+searchWithQuery.markExecutionStarted();
+assert.match(paint(searchWithQuery), /search · SELECT a matching phrase · running/, 'a normal search query keeps its search label');
 disposeProjection();
 if (process.env.PI_CARD_EVIDENCE_PATH) writeFileSync(process.env.PI_CARD_EVIDENCE_PATH, JSON.stringify({ runtime, evidence }, null, 2) + '\n');
 console.log('modern tools: native lifecycle, grouping, questions, focus and bounded output passed');
