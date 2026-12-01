@@ -133,6 +133,17 @@ test('pure singleton has a source summary, shared card alignment, and direct dis
   } finally { f.dispose(); }
 });
 
+test('a complete singleton title keeps disclosure when the Thinking prefix clips its header', () => {
+  const f = fixture([message([thinking('A title that fits alone'), tool('clipped-title')])]);
+  try {
+    const card = f.cards[0];
+    assert.doesNotMatch(plain(card.render(80)), /▸ Thinking ·/);
+    assert.match(plain(card.render(32)), /▸ Thinking · A title that f\.\.\./);
+    mouse(card, 1, {}, 32);
+    assert.match(plain(card.render(32)), /A title that fits alone/);
+  } finally { f.dispose(); }
+});
+
 test('mixed singleton preserves native Markdown and OSC zones and expands directly', () => {
   const original = message([thinking('Inspect the recorded path.\nExact private body.'), text('## Visible reply\n\nA **bold** reply with `code`.')]);
   const saved = JSON.stringify(original), f = fixture([original]);
