@@ -80,6 +80,7 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
   let ownership = false, replaying = 0;
   let liveStarts = new WeakMap<any, number>();
   const finalViews = new WeakMap<any, any>();
+  const thinkingViews = new WeakMap<any, Container>();
   const childViews = new WeakMap<any, WorkChild>();
   const hookViews = new WeakMap<any, Container>();
   const redraw = () => host?.ui?.requestRender?.();
@@ -130,13 +131,18 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
     pane.styleHeader = value => pane!.theme ? pane!.theme.fg(pane!.headingTone, pane!.theme.bold(value)) : value;
     return pane;
   };
+  const leadingThinking = (row: any) => {
+    const region = mixedThinkingRegion(row, row.lastMessage);
+    // Splitting only a leading run preserves native text/thinking order.
+    return region && row.contentContainer.children.indexOf(region) === 1 ? region : undefined;
+  };
   const finalView = (row: any, foldThinking: boolean) => {
     let view = finalViews.get(row);
     if (!view) {
       view = { children: [row], theme: undefined, foldThinking: false, invalidate: () => row.invalidate(), handleMouse: (event: any) => row.handleMouse(event), render(width: number) {
         // Only the known hidden-thinking region is folded. Native reply Markdown,
         // OSC markers, explicit Ctrl+T expansion and unknown shapes are retained.
-        const region = this.foldThinking && mixedThinkingRegion(row, row.lastMessage);
+        const region = this.foldThinking && leadingThinking(row);
         if (!region) return renderFinalReply(row, width, this.theme);
         const container = row.contentContainer, children = container.children;
         const index = children.indexOf(region);
@@ -154,6 +160,14 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
     let view = childViews.get(row);
     if (!view) { view = new WorkChild(row); childViews.set(row, view); }
     return view;
+  };
+  const thinkingView = (region: any) => {
+    let view = thinkingViews.get(region);
+    if (!view) {
+      view = new Container(); view.addChild(new Spacer(1)); view.addChild(region);
+      thinkingViews.set(region, view);
+    }
+    return childView(view);
   };
   const hookView = (row: any) => {
     const pane = hookPane(row);
@@ -241,7 +255,11 @@ export function registerWorkStrip(pi: ExtensionAPI, mode: DisplayMode, version?:
       // gaps across hidden blocks or add gaps to internally spaced components.
       if (row instanceof Spacer) { spacing.push(row); continue; }
       if (!turn?.activity || turn.header.open || row === turn.final || keepWorkRowVisible(row, turn.header.state === 'completed')) {
-        let view = row instanceof CustomMessageComponent && row.message?.customType === 'ddd' ? hookView(row) : turn && row === turn.finalReply ? finalView(row, !!turn.activity && !turn.header.open) : row;
+        if (turn?.activity && row === turn.finalReply && turn.header.open) {
+          const region = leadingThinking(row);
+          if (region) append(thinkingView(region));
+        }
+        let view = row instanceof CustomMessageComponent && row.message?.customType === 'ddd' ? hookView(row) : turn && row === turn.finalReply ? finalView(row, !!turn.activity) : row;
         // The newest assistant row is only a final candidate until settlement.
         // Keep it and attention rows in the work gutter until final confirmation.
         if (turn?.activity && row !== turn.finalReply && (row instanceof AssistantMessageComponent || isWorkActivity(row) ||

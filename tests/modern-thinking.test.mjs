@@ -40,19 +40,16 @@ try {
   choices[0].focus(); assert.ok(focusEvent.target(cards[2])); assert.ok(!focusEvent.target(cards[0])); unsubFocus();
   const roundList = cards[2].render(100);
   assert.match(plain(roundList), /1\. Round-1 original first/);
-  assert.match(plain(roundList), /2\. Round-2 original first/);
-  assert.match(plain(roundList), /3\. Round-3 original first/);
-  assert.doesNotMatch(plain(roundList), /second original/, 'opening a group shows excerpts with each round still collapsed');
-  assert.equal(key('\r'),true);
-  const expandedThinking = cards[2].render(100);
+  assert.match(plain(roundList), /second original 1/, 'opening the group immediately shows recorded bodies');
+  const expandedThinking = roundList;
   const selectedHeading = expandedThinking.find(line => stripAnsi(line).includes('Thinking ·'));
   assertCardBackground([selectedHeading], 100, 'selectedBg');
   const thinkingBody = expandedThinking.find(row => stripAnsi(row).includes('second original 1'));
   assert.ok(thinkingBody.includes(themeModule.theme.getFgAnsi('text')), 'recorded thinking uses readable native text');
   assert.ok(!thinkingBody.includes(themeModule.theme.getFgAnsi('thinkingText')), 'body does not inherit dim thinking foreground');
   assert.match(stripAnsi(thinkingBody), /^ +second original 1/, 'recorded thinking sits inside its round heading');
-  assert.match(stripAnsi(expandedThinking.at(-1)), /^ ←\/→ round/, 'footer describes round selection');
-  for(let n=2;n<=3;n++){key('\x1b[C');key('\r');assert.match(plain(cards[2].render(100)),new RegExp(`second original ${n}`));}
+  assert.match(stripAnsi(expandedThinking.at(-1)), /←\/→ round/, 'footer describes round selection');
+  for(let n=2;n<=3;n++){key('\x1b[C');assert.match(plain(cards[2].render(100)),new RegExp(`second original ${n}`));}
   key('\x1b[D'); assert.match(plain(cards[2].render(100)), /▾ 2\. Round-2/, 'round expansion survives selection changes');
   assert.equal(key('\x1b'),true);assert.equal(key('\x1b[B'),false);
   key('\x1bt');pi.events.emit('compact-renderer:focus:v1',{owner:'tools'});assert.equal(key('\r'),false);
@@ -113,8 +110,8 @@ try {
   tui.Markdown.prototype.render=function(...args){markdownPaints++;return markdownRender.apply(this,args);};
   try{assert.match(plain(cards[0].render(60)),/▸ Thinking · Large exact recorded line/);key('\x1bt');key('\r');assert.ok(cards[0].render(60).length<=17);assert.match(plain(cards[0].render(60)),/Large exact recorded line/);assert.equal(markdownPaints,0,'bounded thinking never eagerly paints native full Markdown');}
   finally{tui.Markdown.prototype.render=markdownRender;}
-  // Long recorded rounds remain a concise list until each is opened. Labels
-  // identify their source; the original thinking stays available without edits.
+  // Long recorded rounds open inside one bounded viewport. Round selection
+  // reaches later bodies without scanning the preceding large source.
   const longTexts = [
     '# Compare the parser and native transcript paths\nI need to check whether the transcript projection keeps the recorded message identity.\n' + 'The parser returns recorded messages in order; I will inspect the native component association before changing membership. 行🙂\n'.repeat(20000) + 'First round final recorded line.',
     'Check the adapter lifecycle before adding a focus hook. The previous registration must release its listener.\n' + 'I should exercise reload, resume, fork, compaction, and shutdown with the native component rather than infer cleanup from a mock.\n'.repeat(2000) + 'Second round final recorded line.',
@@ -127,22 +124,21 @@ try {
   cards.push(...longRounds.map(message => new AssistantMessageComponent(message,true,themeModule.getMarkdownTheme())));
   const evidence = [{label:'Collapsed recorded thinking group · native dark theme · 100 columns', lines: cards[2].render(100)}];
   const longChoices=[];pi.events.emit('compact-renderer:inspect:v1',{add: choice=>longChoices.push(choice)});longChoices[0].focus();
-  const concise = cards[2].render(100);evidence.push({label:'Inspection opens a concise round list · first round selected',lines:concise});
+  const concise = cards[2].render(100);evidence.push({label:'Inspection opens recorded bodies · first round selected',lines:concise});
   assert.match(plain(concise), /Compare the parser and native transcript paths/);
-  assert.match(plain(concise), /Check the adapter lifecycle before adding a focus hook\./);
-  assert.match(plain(concise), /Verify narrow terminal rendering/);
-  assert.doesNotMatch(plain(concise), /parser returns|previous registration|检查中英文/);
+  assert.match(plain(concise), /I need to check whether/);
+  assert.doesNotMatch(plain(concise), /previous registration|检查中英文/, 'later bodies stay beyond the bounded first viewport');
   assert.doesNotMatch(plain(concise), /Alt\+T|Alt\+G/, 'inspection has no unreliable Option shortcut hints');
   const headingRow = concise.find(line => stripAnsi(line).includes('Compare'));
   const boldPrefix = themeModule.theme.bold('MARK').split('MARK')[0];
   if (boldPrefix) assert.ok(headingRow.includes(boldPrefix), 'round heading uses native bold');
   assertCardBackground([headingRow],100,'selectedBg');
-  key('\r');const longFirst=cards[2].render(100);assert.ok(longFirst.length<=14);assert.match(plain(longFirst), /I need to check whether/);
-  evidence.push({label:'First recorded round independently expanded · bounded text viewport',lines:longFirst});
-  key('\x1b[C');key('\r');const longSecond=cards[2].render(100);
+  const longFirst=cards[2].render(100);assert.ok(longFirst.length<=14);assert.match(plain(longFirst), /I need to check whether/);
+  evidence.push({label:'First recorded round body · bounded text viewport',lines:longFirst});
+  key('\x1b[C');const longSecond=cards[2].render(100);
   assert.match(plain(longSecond),/previous registration|exercise reload/,'selection reaches a later round without scanning a long earlier body');
-  evidence.push({label:'Second recorded round independently expanded · later-round selection',lines:longSecond});
-  key('\x1b[H');assert.match(plain(cards[2].render(100)), /▾ 1\. Compare/, 'Home returns to the independently expanded first round');
+  evidence.push({label:'Second recorded round body · later-round selection',lines:longSecond});
+  key('\x1b[H');assert.match(plain(cards[2].render(100)), /▾ 1\. Compare/, 'Home returns to the expanded first round');
   let ended=0;const unsubEnded=pi.events.on('compact-renderer:inspection-ended:v1',()=>ended++);
   assert.equal(key('typed input'),false);assert.equal(ended,1);assert.equal(key('\r'),false,'typing releases inspection to the editor');
   longChoices[0].focus();assert.equal(key('\x14'),false,'Ctrl+T remains available to native Pi');assert.equal(ended,2);unsubEnded();

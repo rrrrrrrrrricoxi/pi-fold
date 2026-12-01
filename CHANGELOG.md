@@ -2,6 +2,8 @@
 
 ## 3.1.2 — Thinking title disclosure
 
+- Keep leading Thinking from a mixed final message under Worked, alongside the tool actions. Leave the final answer at the transcript margin.
+- Show each round's recorded summary when the user opens a Thinking group. Longer groups scroll within the pane.
 - Describe recorded SQL operations in tool headings. Show a concise label for supported read queries and grouped summaries; keep query text and values in Details.
 - Show a secondary thinking disclosure only when recorded text extends beyond its visible title. Keep disclosure available when the terminal clips the title, and retain the outer disclosure for multi-round groups.
 

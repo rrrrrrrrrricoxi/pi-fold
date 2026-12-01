@@ -22,10 +22,12 @@ export class ToolPane {
   headingTone = "mdLink";
   itemName = "action";
   directContent = false;
+  expandByDefault = false;
   selected = 0;
   private anchor = 0;
   offset = 0;
   expanded = new Set<string>();
+  private collapsed = new Set<string>();
   detailsExpanded = new Set<string>();
   private detailsFocused = false;
   private rows: string[] = [];
@@ -55,8 +57,13 @@ export class ToolPane {
     const heading = this.directDetails ? `  ${this.title}` : this.itemPrefix(index, width, " ") + action.label;
     return visibleWidth(heading) > width;
   }
+  private isExpanded(id?: string) { return !!id && (this.expanded.has(id) || this.expandByDefault && !this.collapsed.has(id)); }
+  private toggleExpanded(id: string) {
+    if (this.isExpanded(id)) { this.expanded.delete(id); if (this.expandByDefault) this.collapsed.add(id); }
+    else { this.expanded.add(id); this.collapsed.delete(id); }
+  }
   reset() { this.preserveFocusLayout = false; this.anchor = Math.min(this.anchor, Math.max(0, this.actions.length - 1)); this.key = ""; this.rows = []; this.iterator = undefined; this.done = false; this.actionRows.clear(); this.detailsRows.clear(); this.rowKinds.clear(); }
-  collapse() { this.open = false; this.focused = false; this.selected = 0; this.anchor = 0; this.offset = 0; this.expanded.clear(); this.detailsExpanded.clear(); this.detailsFocused = false; this.reset(); }
+  collapse() { this.open = false; this.focused = false; this.selected = 0; this.anchor = 0; this.offset = 0; this.expanded.clear(); this.collapsed.clear(); this.detailsExpanded.clear(); this.detailsFocused = false; this.reset(); }
   releaseInspection() { if (this.detailsFocused) { this.detailsFocused = false; this.offset = 0; this.reset(); } }
   select(index: number) { this.selected = Math.max(0, Math.min(index, this.actions.length - 1)); this.detailsFocused = false; this.anchor = this.selected; this.open = true; this.offset = 0; this.reset(); }
   handle(data: string): boolean {
@@ -69,11 +76,11 @@ export class ToolPane {
       }
       else if (this.directDetails) this.open = !this.open;
       else if (!this.open) this.open = true;
-      else { const id = this.actions[this.selected]?.id; if (id) this.expanded.has(id) ? this.expanded.delete(id) : this.expanded.add(id); }
+      else { const id = this.actions[this.selected]?.id; if (id) this.toggleExpanded(id); }
       this.offset = 0; this.reset(); return true;
     }
     if ((matchesKey(data, "tab") || matchesKey(data, "shift+tab")) && this.actions[this.selected]?.details) {
-      this.open = true; this.anchor = this.selected; this.expanded.add(this.actions[this.selected].id);
+      this.open = true; this.anchor = this.selected; this.expanded.add(this.actions[this.selected].id); this.collapsed.delete(this.actions[this.selected].id);
       this.detailsFocused = !this.detailsFocused;
       this.offset = 0; this.reset(); return true;
     }
@@ -96,14 +103,14 @@ export class ToolPane {
     for (let index = this.anchor; index < this.actions.length; index++) {
       const action = this.actions[index];
       const expandable = this.canExpand(index, width);
-      const marker = expandable ? (this.expanded.has(action.id) ? "▾" : "▸") : " ";
+      const marker = expandable ? (this.isExpanded(action.id) ? "▾" : "▸") : " ";
       const prefix = this.itemPrefix(index, width, marker);
       if (!this.directDetails) {
         this.actionRows.set(this.rows.length, index);
         yield prefix + action.label;
       }
       const detailsIndent = this.directDetails ? indent : width >= 12 ? " ".repeat(Math.min(prefix.length, width - 1)) : "";
-      if (expandable && (this.directDetails || this.expanded.has(action.id))) {
+      if (expandable && (this.directDetails || this.isExpanded(action.id))) {
         const sectionRows = function* (this: ToolPane, sections: Iterable<PaneContent>, summary?: string) {
           let firstSection = true;
           for (const section of sections) {
@@ -163,7 +170,7 @@ export class ToolPane {
     // Mouse scrolling releases keyboard focus. Keep the already visited source layout
     // so that release cannot reset its offset or reformat an unbounded prefix.
     const contentFocused = this.preserveFocusLayout ? this.contentFocused : this.focused;
-    const key = `${width}:${contentFocused}:${this.expandedTitle ?? this.title}:${this.directDetails}:${this.anchor}:${this.selected}:${[...this.expanded].join("|")}:${[...this.detailsExpanded].join("|")}:${this.detailsFocused}`;
+    const key = `${width}:${contentFocused}:${this.expandedTitle ?? this.title}:${this.directDetails}:${this.expandByDefault}:${this.anchor}:${this.selected}:${[...this.expanded].join("|")}:${[...this.collapsed].join("|")}:${[...this.detailsExpanded].join("|")}:${this.detailsFocused}`;
     if (key !== this.key) { this.reset(); this.key = key; this.contentFocused = contentFocused; this.iterator = this.body(width); }
     let bodyHeight = height - (this.focused ? 2 : 1);
     // Clamp a seek to one viewport beyond visited content; a key press cannot scan unbounded data.
@@ -180,7 +187,7 @@ export class ToolPane {
     const more = !this.done || this.offset + bodyHeight < this.rows.length;
     const selectedAction = this.actions[this.selected];
     const detailsTarget = this.detailsFocused && !!selectedAction?.details;
-    const isExpanded = detailsTarget ? this.detailsExpanded.has(selectedAction.id) : this.directDetails || this.expanded.has(selectedAction?.id);
+    const isExpanded = detailsTarget ? this.detailsExpanded.has(selectedAction.id) : this.directDetails || this.isExpanded(selectedAction?.id);
     const actionControl = this.canExpand(this.selected, width) ? ` · Enter ${isExpanded ? "collapse" : "expand"}` : "";
     const controls = detailsTarget ? `Enter ${isExpanded ? "collapse" : "expand"} Details · Tab action` : `${this.directDetails ? "Enter collapse" : `←/→ ${this.itemName}${actionControl}`}${selectedAction?.details ? " · Tab Details" : ""}`;
     const footer = [more ? "more ↓" : this.offset > 0 ? "more ↑" : "", this.focused ? `${controls} · ↑/↓ scroll · Esc release` : ""].filter(Boolean).join(" · ");
@@ -230,7 +237,7 @@ export class ToolPane {
       const id = this.actions[selected]?.id;
       if (id) {
         this.selected = selected; this.detailsFocused = false;
-        this.expanded.has(id) ? this.expanded.delete(id) : this.expanded.add(id);
+        this.toggleExpanded(id);
         this.offset = 0; this.reset(); return { handled: true };
       }
     }

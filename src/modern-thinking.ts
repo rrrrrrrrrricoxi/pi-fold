@@ -101,6 +101,7 @@ export class ModernThinkingGroups {
     const flush = () => {
       if (!members.length) return;
       const group = previous.get(members[0]) || { members: [], pane: new ToolPane([], "", recordedPaneHeight) };
+      group.pane.expandByDefault = true;
       group.members = members;
       for (const record of members) record.group = group;
       this.groups.push(group); members = [];
@@ -139,7 +140,7 @@ export class ModernThinkingGroups {
   private choose(group: ThinkingGroup) {
     this.selected = group; this.focused = true;
     const component = group.members.at(-1)?.component;
-    this.focus({ target: candidate => candidate === component, label: `Thinking · ${group.members.length} round${group.members.length === 1 ? "" : "s"}` });
+    this.focus({ target: candidate => candidate === component || candidate === mixedThinkingRegion(component, component?.lastMessage), label: `Thinking · ${group.members.length} round${group.members.length === 1 ? "" : "s"}` });
   }
   private release() { this.focused = false; this.inspectionEnded(); }
   private sources(group: ThinkingGroup) {

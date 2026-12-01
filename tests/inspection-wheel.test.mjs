@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createWorkStripPreview } from '../scripts/preview-work-strip.mjs';
+import { tui } from './test-runtime.mjs';
 
 const preview = await createWorkStripPreview({ inspection: true });
 const terminal = { columns: 110, rows: 45, kittyProtocolActive: false, start() {}, stop() {}, async drainInput() {} };
@@ -25,16 +26,26 @@ try {
     renderer.renderNow();
   };
   const choices = [];
+  // Content below the reply prevents end clamping from concealing a wrong
+  // reveal target at the final reply instead of its moved thinking child.
+  ui.chatContainer.addChild(new tui.Text('After the inspected work.\n'.repeat(100), 0, 0));
+  renderer.renderNow();
   preview.eventBus.emit('compact-renderer:inspect:v1', { add: choice => choices.push(choice) });
   const thinking = choices.find(choice => /Thinking · 3 rounds/.test(choice.label));
   assert.ok(thinking);
   thinking.focus(); renderer.renderNow();
-  const component = thinking.target();
-  click(component, /1\. Review recorded sample/);
-  const beforeThinking = plain(component.render(110));
-  click(component, /more ↓/);
-  assert.notEqual(plain(component.render(110)), beforeThinking);
-  assert.doesNotMatch(plain(component.render(110)), /Thinking\.\.\./);
+  assert.match(screen().join('\n'), /Thinking · 3 rounds/, 'inspection reveals thinking above the outside final reply');
+  renderer.handleTerminalInput('\x1b');
+  renderer.getPrimaryScrollView().scrollTo(0, { disableFollow: true }); renderer.renderNow();
+  renderer.handleTerminalInput('\x1bt'); renderer.renderNow();
+  assert.match(screen().join('\n'), /Thinking · 3 rounds/, 'Alt+T reveals the moved thinking child');
+  const thinkingChild = () => ui.chatContainer[Symbol.for('compact-renderer:projected-children:v1')].find(row =>
+    row.constructor.name === 'WorkChild' && row.render(110).some(line => /Thinking · 3 rounds/.test(plain([line]))));
+  assert.ok(thinkingChild(), 'inspection opens the mounted thinking child beneath Worked');
+  const beforeThinking = plain(thinkingChild().render(110));
+  click(thinkingChild(), /more ↓/);
+  assert.notEqual(plain(thinkingChild().render(110)), beforeThinking);
+  assert.doesNotMatch(plain(thinkingChild().render(110)), /Thinking\.\.\./);
 
   // The recorded read and codemode now share an action pane owned by the read.
   const leader = ui.chatContainer.children.find(row => row.toolCallId === 'inspection-1');

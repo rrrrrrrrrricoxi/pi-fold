@@ -266,27 +266,29 @@ for (const stopReason of ['stop', 'toolUse', 'error', 'aborted', 'length']) {
     assertReplySurface(folded, f.ui.theme);
     await f.commands.get('fold').handler('expand', f.ctx);
     const surface = f.view(final.row), expanded = surface.render(60);
-    assert.match(stripAnsi(expanded.join('\n')), /Thinking/);
-    const thinkingIndex = expanded.findIndex(line => stripAnsi(line).includes('Thinking'));
-    assert.ok(cells(expanded[thinkingIndex]).every(cell => !cell), 'native thinking stays on the plain surface');
+    assert.doesNotMatch(stripAnsi(expanded.join('\n')), /Thinking/, 'the reply surface excludes the work thinking child');
+    const thinking = f.display.chatContainer[projectedChildren].find(item => item.constructor.name === 'WorkChild' && item.render(60).some(line => stripAnsi(line).includes('Thinking')));
+    const thinkingRows = thinking.render(60), thinkingIndex = thinkingRows.findIndex(line => stripAnsi(line).includes('Thinking'));
+    assert.match(stripAnsi(thinkingRows[thinkingIndex]), /^ {3}/, 'native hidden thinking stays beneath Worked');
+    assert.ok(cells(thinkingRows[thinkingIndex]).every(cell => !cell), 'native thinking stays on the plain surface');
     const finalLine = expanded.find(line => stripAnsi(line).includes('FINAL_REPLY'));
     assert.match(stripAnsi(finalLine), /^ FINAL_REPLY/, 'final text retains the native main margin');
     assert.ok(cells(finalLine).every(cell => cell === token(f.ui.theme)));
-    const click = { type: 'click', button: 'left', x: 2, y: thinkingIndex, width: 60, height: expanded.length, screenX: 2, screenY: thinkingIndex };
-    assert.ok(surface.handleMouse(click)?.handled, 'native thinking mouse coordinates remain valid');
-    assert.match(stripAnsi(surface.render(60).join('\n')), /Native thinking remains inspectable/);
+    const click = { type: 'click', button: 'left', x: 4, y: thinkingIndex, width: 60, height: thinkingRows.length, screenX: 4, screenY: thinkingIndex };
+    assert.ok(thinking.handleMouse(click)?.handled, 'native thinking mouse coordinates remain valid inside the work child');
+    assert.match(stripAnsi(f.paint().join('\n')), /Native thinking remains inspectable/);
   } finally { f.dispose(); f.mode.dispose(); }
 }
 
 console.log('Final reply padded neutral card: native Markdown, one padding pair, outer gaps, resets, images, themes, settlement, direct replies, folding, mouse coordinates and compact-off passed');
 
-// Restored transcript: two tool rounds and leading thinking on the final answer.
+// Restored transcript: three tool rounds and leading thinking on the final answer.
 // Both adapters must cooperate while final padding and work folding are active.
 {
   const f = fixture({ thinking: true });
   try {
     const user = f.add({ role: 'user', content: 'Inspect the recorded samples.' });
-    for (let n = 1; n <= 2; n++) {
+    for (let n = 1; n <= 3; n++) {
       f.add({ role: 'assistant', stopReason: 'toolUse', content: [
         { type: 'thinking', thinking: `Round ${n} summary.\nRecorded round ${n} body.` },
         { type: 'toolCall', id: `round-${n}`, name: 'read', arguments: {} },
@@ -296,26 +298,50 @@ console.log('Final reply padded neutral card: native Markdown, one padding pair,
     const final = f.add({ role: 'assistant', stopReason: 'stop', content: [
       { type: 'thinking', thinking: 'Final source summary.\nRecorded final body.' },
       { type: 'text', text: 'GROUPED_FINAL_REPLY' },
+      { type: 'text', text: 'SECOND_FINAL_BLOCK' },
     ] });
     f.manager.appendCustomEntry(workEvidenceType, { version: 1, userId: user.entry.id,
       finalId: final.entry.id, endId: final.entry.id, startedAt: 1000, endedAt: 2000, outcome: 'completed' });
     const transcript = JSON.stringify(f.manager.getBranch());
     f.event('session_start');
     assert.doesNotMatch(stripAnsi(f.paint().join('\n')), /Thinking/);
+    const reply = f.view(final.row), replyRows = reply.render(60);
+    const replyY = replyRows.findIndex(line => stripAnsi(line).includes('GROUPED_FINAL_REPLY'));
+    assert.notEqual(reply.handleMouse({ type: 'click', button: 'left', x: 4, y: replyY, width: 60, height: replyRows.length })?.handled, true, 'clicks on the outside reply do not hit the removed thinking region');
+    assert.equal(final.row.thinkingVisibilityOverrides.size, 0);
     for (let repeat = 0; repeat < 3; repeat++) {
       await f.commands.get('fold').handler('expand', f.ctx);
       const rendered = stripAnsi(f.paint().join('\n'));
-      assert.match(rendered, /Thinking · 3 rounds/);
+      assert.match(rendered, /^ {3}[▸▾] Thinking · 4 rounds/m, 'final thinking belongs beneath Worked at the activity margin');
       assert.doesNotMatch(rendered, /Thinking\.\.\./);
       assert.equal((rendered.match(/Thinking ·/g) || []).length, 1);
-      const surface = f.view(final.row), rows = surface.render(60);
+      const surface = f.display.chatContainer[projectedChildren].find(item => item.constructor.name === 'WorkChild' && item.render(60).some(line => stripAnsi(line).includes('Thinking ·')));
+      assert.ok(surface, 'thinking has its own work child outside the final reply');
+      assert.doesNotMatch(stripAnsi(f.view(final.row).render(60).join('\n')), /Thinking/);
+      const rows = surface.render(60);
       const y = rows.findIndex(line => stripAnsi(line).includes('Thinking ·'));
-      assert.equal(surface.handleMouse({ type: 'click', button: 'left', x: 2, y, width: 60, height: rows.length })?.handled, true);
-      assert.match(stripAnsi(f.paint().join('\n')), /3\. Final source summary/);
+      assert.equal(surface.handleMouse({ type: 'click', button: 'left', x: 4, y, width: 60, height: rows.length })?.handled, true);
+      let recorded = '';
+      for (let scroll = 0; scroll < 12; scroll++) {
+        f.paint();
+        const current = f.display.chatContainer[projectedChildren].find(item => item.constructor.name === 'WorkChild' && item.render(60).some(line => stripAnsi(line).includes('Thinking ·')));
+        const visible = current.render(60);
+        recorded += stripAnsi(visible.join('\n')) + '\n';
+        if (recorded.includes('Recorded final body')) break;
+        assert.equal(current.handleMouse({ type: 'wheel', button: 'none', x: 4, y: 2, width: 60, height: visible.length, wheelDelta: 3 })?.handled, true);
+      }
+      assert.match(recorded, /1\. Round 1 summary[\s\S]*Recorded round 1 body[\s\S]*2\. Round 2 summary[\s\S]*Recorded round 2 body[\s\S]*3\. Round 3 summary[\s\S]*Recorded round 3 body[\s\S]*4\. Final source summary[\s\S]*Recorded final body/, 'opening and scrolling the group preserves every summary and original body in order');
+      assert.match(stripAnsi(f.view(final.row).render(60).join('\n')), /GROUPED_FINAL_REPLY[\s\S]*SECOND_FINAL_BLOCK/);
       await f.commands.get('fold').handler('collapse', f.ctx);
       assert.doesNotMatch(stripAnsi(f.paint().join('\n')), /Thinking|Recorded final body/);
       assert.match(stripAnsi(f.paint().join('\n')), /GROUPED_FINAL_REPLY/);
     }
+    await f.commands.get('fold').handler('expand', f.ctx);
+    final.row.setHideThinkingBlock(false);
+    assert.match(stripAnsi(f.paint().join('\n')), /Recorded final body[\s\S]*GROUPED_FINAL_REPLY[\s\S]*SECOND_FINAL_BLOCK/, 'native visible thinking retains the full reply order');
+    const native = f.display.chatContainer.children.flatMap(row => row.render(60));
+    f.mode.setEnabled(false);
+    assert.deepEqual(f.paint(), native, 'compact-off restores the native transcript after splitting mixed final thinking');
     assert.equal(JSON.stringify(f.manager.getBranch()), transcript);
   } finally { f.dispose(); f.mode.dispose(); }
 }
