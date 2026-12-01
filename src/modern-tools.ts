@@ -11,7 +11,7 @@ import { cardContentWidth, activityRow, activityHeading } from "./display-card.t
 import { acquireSubagentProjection, hiddenSubagent } from "./modern-subagent-groups.ts";
 import { compactSubagent, subagentDecision, subagentTitle } from "./modern-subagents.ts";
 import { compactToolImages, installModernToolImages, type ToolImageView } from "./modern-tool-images.ts";
-import { groupIntent } from "./action-intent.ts";
+import { groupIntent, sqlIntent } from "./action-intent.ts";
 
 const { Text, truncateToWidth } = Tui;
 const getLanguageFromPath = typeof Pi.getLanguageFromPath === "function" ? Pi.getLanguageFromPath : () => undefined;
@@ -71,6 +71,8 @@ export function shellOperation(command: unknown): string {
 }
 export function toolLabel(name: string, args: any): string {
   const short = shortName(name);
+  const sql = sqlIntent(name, args);
+  if (sql) return `${clean(short)} · ${sql}`;
   const target = args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query;
   if (["bash", "powershell"].includes(short)) return `${short} · ${shellOperation(args?.command)}`;
   return `${clean(short)}${target === undefined ? "" : ` · ${clean(target).slice(0, 100)}`}`;

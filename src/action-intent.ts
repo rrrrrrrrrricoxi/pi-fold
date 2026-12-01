@@ -57,6 +57,37 @@ function shellIntents(command: unknown): string[] {
   return intents.length ? intents : ["Run shell commands"];
 }
 
+/** Describe simple, recorded SQL operations. Keep statement text and values in Details. */
+export function sqlIntent(name: string, args: unknown): string | undefined {
+  if (typeof name !== "string" || name.length > 256 || !/(?:^|[_-])(?:sql|sqlite|mssql|mysql|pgsql|postgresql)(?:[_-]|$)/i.test(name.split("__").at(-1) ?? "")) return;
+  const input = argumentsObject(args);
+  const query = field(input, "query") ?? field(input, "sql");
+  if (typeof query !== "string") return;
+  if (query.length > limit || !/^\s*select\b/i.test(query)) return "Run SQL";
+
+  // Only unquoted, outer clauses describe the visible result. Unknown dialect
+  // syntax, incomplete input and batches keep the neutral operation label.
+  const tokens = query.matchAll(/'(?:''|[^'])*'|"(?:""|[^"])*"|\[(?:\]\]|[^\]])*\]|--[^\r\n]*|\s+|[\w@#]+|./gs);
+  let depth = 0, previous = "", grouped = false, ended = false;
+  for (const [token] of tokens) {
+    if (/^\s|^--/.test(token)) continue;
+    if (ended || token === "'" || token === '"' || token === "[" || /[\\`$]/.test(token[0])) return "Run SQL";
+    if (previous === "/" && token === "*") return "Run SQL"; // dialect-specific block comments
+    if (token === "(") depth++;
+    if (token === ")") depth--;
+    if (depth < 0) return "Run SQL";
+    const word = token.toUpperCase();
+    if (!depth) {
+      if (token === ";") ended = true;
+      if (/^(?:INTO|INSERT|UPDATE|DELETE|MERGE|EXEC|EXECUTE|GO|UNION|INTERSECT|EXCEPT)$/.test(word) ||
+          (word === "SELECT" && previous)) return "Run SQL";
+      if (previous === "GROUP" && word === "BY") grouped = true;
+    }
+    previous = word;
+  }
+  return depth ? "Run SQL" : grouped ? "Summarize rows by group" : "Query database rows";
+}
+
 /** Describe recorded operations, without inferring a business goal or exposing arguments. */
 function actionIntents(name: string, args: unknown): string[] {
   if (typeof name !== "string" || name.length > 256) return ["Run tool actions"];
@@ -70,6 +101,8 @@ function actionIntents(name: string, args: unknown): string[] {
   if (["grep", "rg", "search", "glob", "find"].includes(short || "")) return ["Search files"];
   if (["ls", "list_directory"].includes(short || "")) return ["Inspect files"];
   if (short === "ask_user_question") return ["Ask a question"];
+  const sql = sqlIntent(name, args);
+  if (sql) return [sql];
   return [short === "codemode" ? "Run code" : "Run tool actions"];
 }
 
