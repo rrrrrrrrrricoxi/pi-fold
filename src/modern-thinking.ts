@@ -2,6 +2,7 @@ import type { DisplayMode } from './display-mode.ts';
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { hiddenThinkingShape, mixedThinkingRegion, installModernThinkingAdapter } from "./modern-thinking-adapter.ts";
+import { recordedTitle } from "./recorded-summary.ts";
 import { recordedPaneHeight } from "./modern-recorded-pane.ts";
 import { ToolPane, type PaneAction } from "./modern-tool-pane.ts";
 
@@ -100,6 +101,7 @@ export class ModernThinkingGroups {
     const flush = () => {
       if (!members.length) return;
       const group = previous.get(members[0]) || { members: [], pane: new ToolPane([], "", recordedPaneHeight) };
+      group.pane.expandByDefault = true;
       group.members = members;
       for (const record of members) record.group = group;
       this.groups.push(group); members = [];
@@ -138,7 +140,7 @@ export class ModernThinkingGroups {
   private choose(group: ThinkingGroup) {
     this.selected = group; this.focused = true;
     const component = group.members.at(-1)?.component;
-    this.focus({ target: candidate => candidate === component, label: `Thinking · ${group.members.length} round${group.members.length === 1 ? "" : "s"}` });
+    this.focus({ target: candidate => candidate === component || candidate === mixedThinkingRegion(component, component?.lastMessage), label: `Thinking · ${group.members.length} round${group.members.length === 1 ? "" : "s"}` });
   }
   private release() { this.focused = false; this.inspectionEnded(); }
   private sources(group: ThinkingGroup) {
@@ -147,7 +149,12 @@ export class ModernThinkingGroups {
       const sources = record.message.content.filter((block: any) => block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()).map((block: any) => block.thinking);
       if (!record.sources || sources.length !== record.sources.length || sources.some((source: string, index: number) => source !== record.sources![index])) {
         record.sources = sources;
-        record.action = { id: String(record.id), label: recordedThinkingLabel(sources), repeatedSummary: recordedThinkingLabel(sources), sections: () => record.sources!.map(text => ({ text, format: "markdown" as const })) };
+        const label = recordedThinkingLabel(sources);
+        // Only a complete visible source may lose its disclosure. Bound the
+        // comparison just like label extraction for large recorded messages.
+        const line = sources.length === 1 && sources[0].length <= 1024 ? sources[0].trim() : "";
+        const labelIsFullContent = !!line && !/[\r\n]/.test(line) && recordedTitle(line) === label;
+        record.action = { id: String(record.id), label, labelIsFullContent, repeatedSummary: label, sections: () => record.sources!.map(text => ({ text, format: "markdown" as const })) };
         changed = true;
       }
       return record.action!;
@@ -182,6 +189,7 @@ export class ModernThinkingGroups {
     this.sources(group);
     pane.title = group.members.length === 1 ? `Thinking · ${pane.actions[0]?.label || "Recorded thinking"}` : `Thinking · ${group.members.length} rounds`;
     pane.directContent = group.members.length === 1;
+    pane.stickyActionHeaders = group.members.length > 1;
     pane.focused = this.focused && this.selected === group;
     pane.theme = theme; pane.headingTone = "thinkingText"; pane.itemName = "round";
     pane.styleHeader = text => theme.fg("thinkingText", text);

@@ -5,7 +5,7 @@ import { activityRow, cardContentWidth } from "./display-card.ts";
 
 type RowKind = "section" | "field" | "answer";
 export type PaneContent = string | { text: string; kind?: RowKind; indent?: number; label?: string } & TextFormat;
-export type PaneAction = { id: string; label: string; repeatedSummary?: string; sections: () => Iterable<PaneContent>; rows?: (width: number, theme: any) => Iterable<string>; details?: () => Iterable<PaneContent> };
+export type PaneAction = { id: string; label: string; labelIsFullContent?: boolean; repeatedSummary?: string; sections: () => Iterable<PaneContent>; rows?: (width: number, theme: any) => Iterable<string>; details?: () => Iterable<PaneContent> };
 // Render only visited text chunks. Never split/highlight an entire result to paint a viewport.
 export function* textRows(text: string, width: number): Generator<string> {
   yield* richTextRows(text, width);
@@ -22,10 +22,14 @@ export class ToolPane {
   headingTone = "mdLink";
   itemName = "action";
   directContent = false;
+  expandByDefault = false;
+  // Thinking opts in; ordinary action panes retain their existing viewport.
+  stickyActionHeaders = false;
   selected = 0;
   private anchor = 0;
   offset = 0;
   expanded = new Set<string>();
+  private collapsed = new Set<string>();
   detailsExpanded = new Set<string>();
   private detailsFocused = false;
   private rows: string[] = [];
@@ -33,6 +37,9 @@ export class ToolPane {
   private key = "";
   private done = false;
   private actionRows = new Map<number, number>();
+  private actionRowPositions: number[] = [];
+  private visibleBodyRows: number[] = [];
+  private lastScrollHeight = 0;
   private detailsRows = new Map<number, number>();
   private contentAnchoredAbove = false;
   private rowKinds = new Map<number, RowKind>();
@@ -46,24 +53,46 @@ export class ToolPane {
   paintedRows = 0;
   constructor(public actions: PaneAction[], public title: string, private height = () => 12) {}
   private get directDetails() { return this.directContent || this.itemName === "action" && this.actions.length === 1; }
-  reset() { this.preserveFocusLayout = false; this.anchor = Math.min(this.anchor, Math.max(0, this.actions.length - 1)); this.key = ""; this.rows = []; this.iterator = undefined; this.done = false; this.actionRows.clear(); this.detailsRows.clear(); this.rowKinds.clear(); }
-  collapse() { this.open = false; this.focused = false; this.selected = 0; this.anchor = 0; this.offset = 0; this.expanded.clear(); this.detailsExpanded.clear(); this.detailsFocused = false; this.reset(); }
+  private itemPrefix(index: number, width: number, marker: string) {
+    return `${width >= 12 ? "  " : ""}${index === this.selected ? "›" : " "} ${marker} ${index + 1}. `;
+  }
+  private canExpand(index: number, width = cardContentWidth(this.lastWidth)) {
+    const action = this.actions[index];
+    if (!action?.labelIsFullContent) return true;
+    const heading = this.directDetails ? `  ${this.title}` : this.itemPrefix(index, width, " ") + action.label;
+    return visibleWidth(heading) > width;
+  }
+  private isExpanded(id?: string) { return !!id && (this.expanded.has(id) || this.expandByDefault && !this.collapsed.has(id)); }
+  private toggleExpanded(id: string) {
+    if (this.isExpanded(id)) { this.expanded.delete(id); if (this.expandByDefault) this.collapsed.add(id); }
+    else { this.expanded.add(id); this.collapsed.delete(id); }
+  }
+  reset() { this.preserveFocusLayout = false; this.anchor = Math.min(this.anchor, Math.max(0, this.actions.length - 1)); this.key = ""; this.rows = []; this.iterator = undefined; this.done = false; this.actionRows.clear(); this.actionRowPositions = []; this.visibleBodyRows = []; this.detailsRows.clear(); this.rowKinds.clear(); }
+  collapse() { this.open = false; this.focused = false; this.selected = 0; this.anchor = 0; this.offset = 0; this.expanded.clear(); this.collapsed.clear(); this.detailsExpanded.clear(); this.detailsFocused = false; this.reset(); }
   releaseInspection() { if (this.detailsFocused) { this.detailsFocused = false; this.offset = 0; this.reset(); } }
   select(index: number) { this.selected = Math.max(0, Math.min(index, this.actions.length - 1)); this.detailsFocused = false; this.anchor = this.selected; this.open = true; this.offset = 0; this.reset(); }
   handle(data: string): boolean {
     if (matchesKey(data, "home")) { this.select(0); return true; }
     if (matchesKey(data, "enter")) {
       const action = this.actions[this.selected];
+      if ((this.directDetails || this.open) && !this.canExpand(this.selected)) return true;
       if (this.detailsFocused && action?.details) {
         this.detailsExpanded.has(action.id) ? this.detailsExpanded.delete(action.id) : this.detailsExpanded.add(action.id);
       }
       else if (this.directDetails) this.open = !this.open;
       else if (!this.open) this.open = true;
-      else { const id = this.actions[this.selected]?.id; if (id) this.expanded.has(id) ? this.expanded.delete(id) : this.expanded.add(id); }
+      else {
+        const id = this.actions[this.selected]?.id;
+        if (id) {
+          this.toggleExpanded(id);
+          const row = this.stickyActionHeaders ? this.actionRowAt(this.offset) : undefined;
+          if (row !== undefined && this.actionRows.get(row) === this.selected) { this.resetFromAction(this.selected, row); return true; }
+        }
+      }
       this.offset = 0; this.reset(); return true;
     }
     if ((matchesKey(data, "tab") || matchesKey(data, "shift+tab")) && this.actions[this.selected]?.details) {
-      this.open = true; this.anchor = this.selected; this.expanded.add(this.actions[this.selected].id);
+      this.open = true; this.anchor = this.selected; this.expanded.add(this.actions[this.selected].id); this.collapsed.delete(this.actions[this.selected].id);
       this.detailsFocused = !this.detailsFocused;
       this.offset = 0; this.reset(); return true;
     }
@@ -79,19 +108,22 @@ export class ToolPane {
     }
     return false;
   }
-  private *body(width: number): Generator<string> {
+  private *body(width: number, start = this.anchor): Generator<string> {
     this.contentAnchoredAbove = false;
     const indent = width >= 12 ? "  " : "";
     // Selection anchors the viewport at an action, avoiding scans through an earlier huge output.
-    for (let index = this.anchor; index < this.actions.length; index++) {
+    for (let index = start; index < this.actions.length; index++) {
       const action = this.actions[index];
-      const prefix = `${indent}${index === this.selected ? "›" : " "} ${this.expanded.has(action.id) ? "▾" : "▸"} ${index + 1}. `;
+      const expandable = this.canExpand(index, width);
+      const marker = expandable ? (this.isExpanded(action.id) ? "▾" : "▸") : " ";
+      const prefix = this.itemPrefix(index, width, marker);
       if (!this.directDetails) {
         this.actionRows.set(this.rows.length, index);
+        this.actionRowPositions.push(this.rows.length);
         yield prefix + action.label;
       }
       const detailsIndent = this.directDetails ? indent : width >= 12 ? " ".repeat(Math.min(prefix.length, width - 1)) : "";
-      if (this.directDetails || this.expanded.has(action.id)) {
+      if (expandable && (this.directDetails || this.isExpanded(action.id))) {
         const sectionRows = function* (this: ToolPane, sections: Iterable<PaneContent>, summary?: string) {
           let firstSection = true;
           for (const section of sections) {
@@ -133,6 +165,36 @@ export class ToolPane {
       }
     }
   }
+  /** Find the owning header among visited rows without scanning earlier rounds. */
+  private actionRowAt(offset: number): number | undefined {
+    let low = 0, high = this.actionRowPositions.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (this.actionRowPositions[middle] <= offset) low = middle + 1;
+      else high = middle;
+    }
+    return this.actionRowPositions[low - 1];
+  }
+  private stickyRowAt(offset: number): number | undefined {
+    if (!this.stickyActionHeaders || this.directDetails) return;
+    const row = this.actionRowAt(offset);
+    return row !== undefined && row < offset ? row : undefined;
+  }
+  private layoutKey(width: number, contentFocused: boolean) {
+    return `${width}:${contentFocused}:${this.expandedTitle ?? this.title}:${this.directDetails}:${this.expandByDefault}:${this.stickyActionHeaders}:${this.anchor}:${this.stickyActionHeaders ? "" : this.selected}:${[...this.expanded].join("|")}:${[...this.collapsed].join("|")}:${[...this.detailsExpanded].join("|")}:${this.detailsFocused}`;
+  }
+  private resetFromAction(index: number, row: number) {
+    // A toggle must retain visited earlier rounds for upward scrolling.
+    // Only the clicked action and its successors need new body rows.
+    this.rows.length = row;
+    for (const positions of [this.actionRows, this.detailsRows, this.rowKinds]) for (const position of positions.keys()) if (position >= row) positions.delete(position);
+    this.actionRowPositions = this.actionRowPositions.filter(position => position < row);
+    this.visibleBodyRows = [];
+    const width = cardContentWidth(this.lastWidth);
+    this.iterator = this.body(width, index); this.done = false;
+    this.offset = row; this.preserveFocusLayout = true;
+    this.key = this.layoutKey(width, this.contentFocused);
+  }
   render(width: number): string[] {
     width = Math.max(1, width);
     this.lastWidth = width;
@@ -142,14 +204,16 @@ export class ToolPane {
       line = this.theme ? this.theme.fg("text", line) : line;
       return activityRow(line, outerWidth, this.theme, selected);
     };
-    const header = this.styleHeader(`${this.open ? "▾" : "▸"} ${this.open ? this.expandedTitle ?? this.title : this.title}${this.focused ? " · focused" : ""}`);
+    const staticHeader = this.directDetails && !this.canExpand(0, width);
+    if (staticHeader) this.open = false;
+    const header = this.styleHeader(`${staticHeader ? " " : this.open ? "▾" : "▸"} ${this.open ? this.expandedTitle ?? this.title : this.title}${this.focused ? " · focused" : ""}`);
     if (!this.open) { this.lastHeight = 1; this.lastBodyHeight = 0; this.lastMore = false; return [paint(truncateToWidth(header, width), this.focused && !this.detailsFocused)]; }
-    const height = Math.max(5, Math.min(20, this.height()));
+    const height = Math.max(this.stickyActionHeaders ? 4 : 5, Math.min(20, this.height()));
     if (this.focused || this.offset === 0) this.preserveFocusLayout = false;
     // Mouse scrolling releases keyboard focus. Keep the already visited source layout
     // so that release cannot reset its offset or reformat an unbounded prefix.
     const contentFocused = this.preserveFocusLayout ? this.contentFocused : this.focused;
-    const key = `${width}:${contentFocused}:${this.expandedTitle ?? this.title}:${this.directDetails}:${this.anchor}:${this.selected}:${[...this.expanded].join("|")}:${[...this.detailsExpanded].join("|")}:${this.detailsFocused}`;
+    const key = this.layoutKey(width, contentFocused);
     if (key !== this.key) { this.reset(); this.key = key; this.contentFocused = contentFocused; this.iterator = this.body(width); }
     let bodyHeight = height - (this.focused ? 2 : 1);
     // Clamp a seek to one viewport beyond visited content; a key press cannot scan unbounded data.
@@ -162,26 +226,46 @@ export class ToolPane {
     // Keep the footer and body height stable after paging to the end. Otherwise
     // the pointer can leave the pane when the downward control disappears.
     if (!this.focused && (!this.done || this.rows.length > bodyHeight)) bodyHeight--;
-    if (this.done) this.offset = Math.min(this.offset, Math.max(0, this.rows.length - bodyHeight));
+    if (this.done) {
+      let lastOffset = Math.max(0, this.rows.length - bodyHeight);
+      if (this.stickyRowAt(lastOffset) !== undefined) lastOffset++;
+      this.offset = Math.min(this.offset, lastOffset);
+    }
+    const stickyRow = this.stickyRowAt(this.offset);
+    if (stickyRow !== undefined) bodyHeight--;
+    // Keyboard actions follow the visible round. Selection changes only header
+    // paint, so crossing a boundary never restarts the lazy source iterator.
+    if (this.stickyActionHeaders && !this.directDetails) {
+      const actionRow = this.actionRowAt(this.offset);
+      if (actionRow !== undefined) this.selected = this.actionRows.get(actionRow)!;
+    }
     const more = !this.done || this.offset + bodyHeight < this.rows.length;
     const selectedAction = this.actions[this.selected];
     const detailsTarget = this.detailsFocused && !!selectedAction?.details;
-    const isExpanded = detailsTarget ? this.detailsExpanded.has(selectedAction.id) : this.directDetails || this.expanded.has(selectedAction?.id);
-    const controls = detailsTarget ? `Enter ${isExpanded ? "collapse" : "expand"} Details · Tab action` : `${this.directDetails ? "Enter collapse" : `←/→ ${this.itemName} · Enter ${isExpanded ? "collapse" : "expand"}`}${selectedAction?.details ? " · Tab Details" : ""}`;
+    const isExpanded = detailsTarget ? this.detailsExpanded.has(selectedAction.id) : this.directDetails || this.isExpanded(selectedAction?.id);
+    const actionControl = this.canExpand(this.selected, width) ? ` · Enter ${isExpanded ? "collapse" : "expand"}` : "";
+    const controls = detailsTarget ? `Enter ${isExpanded ? "collapse" : "expand"} Details · Tab action` : `${this.directDetails ? "Enter collapse" : `←/→ ${this.itemName}${actionControl}`}${selectedAction?.details ? " · Tab Details" : ""}`;
     const footer = [more ? "more ↓" : this.offset > 0 ? "more ↑" : "", this.focused ? `${controls} · ↑/↓ scroll · Esc release` : ""].filter(Boolean).join(" · ");
-    const body = this.rows.slice(this.offset, this.offset + bodyHeight).map((line, index) => {
-      const action = this.actionRows.get(this.offset + index);
-      const details = this.detailsRows.get(this.offset + index);
+    this.visibleBodyRows = [...(stickyRow === undefined ? [] : [stickyRow]), ...Array.from({ length: Math.min(bodyHeight, this.rows.length - this.offset) }, (_, index) => this.offset + index)];
+    const body = this.visibleBodyRows.map(sourceRow => {
+      let line = this.rows[sourceRow];
+      const action = this.actionRows.get(sourceRow);
+      const details = this.detailsRows.get(sourceRow);
+      if (this.stickyActionHeaders && action !== undefined) {
+        const expandable = this.canExpand(action, width);
+        line = truncateToWidth(this.itemPrefix(action, width, expandable ? this.isExpanded(this.actions[action].id) ? "▾" : "▸" : " ") + this.actions[action].label, width);
+      }
       const selected = this.focused && (this.detailsFocused ? details === this.selected : action === this.selected);
       if (this.theme && (action !== undefined || details !== undefined)) line = this.theme.fg(selected ? "accent" : this.headingTone, this.theme.bold(line));
-      else if (this.theme && this.rowKinds.has(this.offset + index)) {
-        const kind = this.rowKinds.get(this.offset + index);
+      else if (this.theme && this.rowKinds.has(sourceRow)) {
+        const kind = this.rowKinds.get(sourceRow);
         line = this.theme.fg(kind === "answer" ? "success" : "muted", kind === "field" ? line : this.theme.bold(line));
       }
       return paint(line, selected);
     });
     const visible = [paint(truncateToWidth(header, width), this.focused && !this.detailsFocused), ...body, ...(footer ? [paint(truncateToWidth(this.theme ? this.theme.fg("dim", footer) : footer, width))] : [])];
     this.lastBodyHeight = body.length; this.lastMore = more;
+    this.lastScrollHeight = body.length - (stickyRow === undefined ? 0 : 1);
     this.lastHeight = visible.length;
     return visible;
   }
@@ -197,9 +281,11 @@ export class ToolPane {
     if (event.type !== "click" || event.button !== "left") return undefined;
     // Keep text selection gestures and output clicks from falling through to native whole-row expansion.
     if (event.shift || event.alt || event.ctrl) return { handled: true, render: false };
+    if (event.y === 0 && this.directDetails && !this.canExpand(0)) return { handled: true, render: false };
     if (event.y === 0) { this.preserveFocusLayout = false; this.detailsFocused = false; this.open = !this.open; return { handled: true }; }
-    if (this.open && (this.lastMore || this.offset > 0) && event.y === this.lastHeight - 1) { this.preserveFocusLayout = true; this.offset = Math.max(0, this.offset + (this.lastMore ? 1 : -1) * Math.max(1, this.lastBodyHeight)); return { handled: true }; }
-    const details = this.detailsRows.get(this.offset + event.y - 1);
+    if (this.open && (this.lastMore || this.offset > 0) && event.y === this.lastHeight - 1) { this.preserveFocusLayout = true; this.offset = Math.max(0, this.offset + (this.lastMore ? 1 : -1) * Math.max(1, this.lastScrollHeight)); return { handled: true }; }
+    const sourceRow = this.visibleBodyRows[event.y - 1];
+    const details = this.detailsRows.get(sourceRow);
     if (this.open && event.y >= 1 && event.y < 1 + this.lastBodyHeight && details !== undefined) {
       const id = this.actions[details]?.id;
       if (id) {
@@ -208,12 +294,14 @@ export class ToolPane {
         this.reset(); return { handled: true };
       }
     }
-    const selected = this.actionRows.get(this.offset + event.y - 1);
+    const selected = this.actionRows.get(sourceRow);
     if (this.open && event.y >= 1 && event.y < 1 + this.lastBodyHeight && selected !== undefined) {
+      if (!this.canExpand(selected)) return { handled: true, render: false };
       const id = this.actions[selected]?.id;
       if (id) {
         this.selected = selected; this.detailsFocused = false;
-        this.expanded.has(id) ? this.expanded.delete(id) : this.expanded.add(id);
+        this.toggleExpanded(id);
+        if (this.stickyActionHeaders) { this.resetFromAction(selected, sourceRow); return { handled: true }; }
         this.offset = 0; this.reset(); return { handled: true };
       }
     }

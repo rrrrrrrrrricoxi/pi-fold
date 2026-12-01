@@ -47,7 +47,7 @@ This changes the transcript's appearance. It preserves the original messages and
 
 Image previews depend on your terminal. When images cannot display, you get a text fallback. Keyboard inspection works over mosh/tmux.
 
-Compact thinking groups need Pi's `hideThinkingBlock: true` setting. Ctrl+T still switches to Pi's full thinking display. Compatibility with other transcript-rendering extensions has not been verified.
+Compact thinking groups need Pi's `hideThinkingBlock: true` setting. For a completed tool turn, open **Worked for …**, then **Thinking** to read the summaries Pi recorded. Scroll inside Thinking for more. The final reply stays visible when you close Worked. Ctrl+T switches to Pi's native thinking display. Compatibility with other transcript-rendering extensions has not been verified.
 
 For detailed behavior, all keyboard controls, and test/preview instructions, see the [renderer reference](https://github.com/rrrrrrrrrricoxi/pi-fold/blob/main/docs/renderer-reference.md).
 

@@ -64,6 +64,115 @@ function assertNativeReply(card, width = 80) {
   return rendered;
 }
 
+test('opening a recorded group exposes each round body in order through bounded scrolling', () => {
+  const recorded = Array.from({ length: 4 }, (_, n) => message([
+    thinking(`Round ${n + 1} heading.\nRecorded body ${n + 1}.\nRecorded tail ${n + 1}.`), tool(String(n)),
+  ]));
+  const saved = JSON.stringify(recorded), f = fixture(recorded);
+  try {
+    const card = f.cards.at(-1);
+    assert.doesNotMatch(plain(card.render(80)), /Recorded body/);
+    mouse(card, 1);
+    assert.match(plain(card.render(80)), /Recorded body 1\./, 'the first body needs only the group click');
+    const seen = [], bodies = new Set();
+    for (let n = 0; n < 24; n++) {
+      const rows = card.render(80);
+      assert.ok(rows.length <= 12, 'the opened group uses a bounded viewport');
+      for (const match of plain(rows).matchAll(/Recorded body (\d)\./g)) {
+        if (!bodies.has(match[1])) { bodies.add(match[1]); seen.push(Number(match[1])); }
+      }
+      mouse(card, 2, { type: 'wheel', button: 'none', wheelDelta: 1 });
+    }
+    assert.deepEqual(seen, [1, 2, 3, 4], 'scroll reaches every body in recorded order without round clicks');
+    mouse(card, 1); assert.doesNotMatch(plain(card.render(80)), /Recorded body/);
+    mouse(card, 1); assert.match(plain(card.render(80)), /Recorded body 4\./, 'reopening preserves the current scroll position');
+    assert.equal(f.key('\r'), false, 'mouse inspection leaves the editor focused');
+    assert.equal(JSON.stringify(recorded), saved);
+  } finally { f.dispose(); }
+});
+
+test('open groups include newly streamed rounds and preserve an explicit round collapse', () => {
+  const recorded = [1, 2].map(n => message([thinking(`Round ${n} heading.\nBody ${n}.`), tool(String(n))]));
+  const f = fixture(recorded);
+  try {
+    let card = f.cards.at(-1);
+    f.choices()[0].focus();
+    assert.match(plain(card.render(80)), /Body 1\./);
+    assert.match(plain(card.render(80)), /Body 2\./);
+    f.key('\r');
+    assert.doesNotMatch(plain(card.render(80)), /Body 1\./, 'Enter can collapse a round after opening the group');
+    f.key('\r');
+    assert.match(plain(card.render(80)), /Body 1\./);
+
+    const start = message([thinking('Round 3 heading.'), tool('3')]);
+    f.emit('message_start', { message: start });
+    card = nativeCard(start); f.cards.push(card);
+    const update = { ...start, content: [thinking('Round 3 heading.\nBody 3.'), tool('3')] };
+    f.emit('message_update', { message: update }); card.updateContent(update, true);
+    f.emit('message_end', { message: update });
+    assert.equal(f.cards[1].render(80).length, 0);
+    assert.match(plain(card.render(80)), /Body 3\./, 'new rounds and source growth inherit open body disclosure');
+    f.key('\r');
+    assert.doesNotMatch(plain(card.render(80)), /Body 1\./);
+    const growth = { ...update, content: [thinking('Round 3 heading.\nBody 3.\nStreamed tail.'), tool('3')] };
+    f.emit('message_start', { message: update });
+    f.emit('message_update', { message: growth }); card.updateContent(growth, true);
+    f.emit('message_end', { message: growth });
+    assert.doesNotMatch(plain(card.render(80)), /Body 1\./, 'unrelated streaming updates preserve the explicit round collapse');
+    f.key('\x1b[C'); f.key('\x1b[C');
+    assert.match(plain(card.render(80)), /Streamed tail\./);
+  } finally { f.dispose(); }
+});
+
+test('grouped title-only rounds have no secondary disclosure unless the title is clipped', () => {
+  const titles = ['Checking fresh inventory', 'Adding bag loop'];
+  const recorded = titles.map((title, index) => message([thinking('**' + title + '**'), tool(String(index))]));
+  const f = fixture(recorded);
+  try {
+    const card = f.cards[1];
+    mouse(card, 1);
+    const rows = card.render(80).map(stripAnsi);
+    assert.match(rows[1], /▾ Thinking · 2 rounds/);
+    for (const [i, title] of titles.entries()) {
+      assert.ok(rows[i + 2].includes(title));
+      assert.doesNotMatch(rows[i + 2], /[▸▾]/);
+      mouse(card, i + 2);
+      assert.deepEqual(card.render(80).map(stripAnsi), rows);
+    }
+    f.choices()[0].focus();
+    f.key('\r');
+    assert.doesNotMatch(plain(card.render(80)), /Enter expand|▾ 1\./);
+    assert.equal(plain(card.render(80)).split(titles[0]).length - 1, 1);
+    const narrow = card.render(20).map(stripAnsi);
+    assert.match(narrow[2], /▾ 1\./);
+    assert.match(plain(card.render(20)), /inventory/);
+    assert.doesNotMatch(plain(card.render(80)), /▾ 1\./);
+  } finally { f.dispose(); }
+});
+
+test('a shortened one-line label and a growing streamed summary keep the rest accessible', () => {
+  const longTitle = 'Review ' + 'recorded inventory '.repeat(6) + 'END';
+  const initial = message([thinking('**Checking records**'), tool('sample')]);
+  const last = message([thinking(longTitle), text('Done.')]);
+  const f = fixture([initial, last]);
+  try {
+    const card = f.cards[1];
+    mouse(card, 1);
+    const rows = card.render(100).map(stripAnsi);
+    assert.match(rows[3], /▾ 2\./);
+    assert.match(plain(card.render(100)), /END/);
+
+    const update = message([thinking('**Checking records**\n\nRecorded body.'), tool('sample')]);
+    f.emit('message_start', {message: initial});
+    f.emit('message_update', {message: update});
+    f.cards[0].updateContent(update);
+    assert.match(plain(card.render(100)), /▾ 1\. Checking records/);
+    const opened = plain(card.render(100));
+    assert.equal(opened.split('Checking records').length - 1, 1);
+    assert.match(opened, /Recorded body\./);
+  } finally { f.dispose(); }
+});
+
 test('pure singleton has a source summary, shared card alignment, and direct disclosure', () => {
   const original = message([thinking('# Check the recorded fields\nExact second line.'), tool('pure')]);
   const saved = JSON.stringify(original), f = fixture([original]);
@@ -78,6 +187,17 @@ test('pure singleton has a source summary, shared card alignment, and direct dis
     assert.doesNotMatch(opened, /1\. Check/);
     assert.equal(f.key('\r'), false, 'mouse keeps Enter with the editor');
     assert.equal(JSON.stringify(original), saved, 'recorded message stays exact');
+  } finally { f.dispose(); }
+});
+
+test('a complete singleton title keeps disclosure when the Thinking prefix clips its header', () => {
+  const f = fixture([message([thinking('A title that fits alone'), tool('clipped-title')])]);
+  try {
+    const card = f.cards[0];
+    assert.doesNotMatch(plain(card.render(80)), /▸ Thinking ·/);
+    assert.match(plain(card.render(32)), /▸ Thinking · A title that f\.\.\./);
+    mouse(card, 1, {}, 32);
+    assert.match(plain(card.render(32)), /A title that fits alone/);
   } finally { f.dispose(); }
 });
 
