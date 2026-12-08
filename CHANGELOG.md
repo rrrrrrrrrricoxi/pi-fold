@@ -1,5 +1,10 @@
 # Release notes
 
+## 3.1.3 — Readable tool names
+
+- Show English labels for MSSQL tool cards. Count current and deprecated aliases together, and keep failure reasons visible.
+- Let extensions register tool labels and argument-specific headings. Use stable labels for group counts and preserve the original nested call records.
+
 ## 3.1.2 — Thinking title disclosure
 
 - Keep leading Thinking from a mixed final message under Worked, alongside the tool actions. Leave the final answer at the transcript margin.

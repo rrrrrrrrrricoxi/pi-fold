@@ -43,7 +43,12 @@ export default async function preview(pi: any) {
   });
   pi.on('tool_call', () => ({ block: true, reason: 'This preview never executes tools.' }));
   pi.on('user_bash', () => ({ result: { output: 'Shell execution is disabled in this preview.', exitCode: 1, cancelled: false, truncated: false } }));
-  pi.on('session_start', (_event: any, ctx: any) => ctx.ui.setStatus('preview', 'FIXTURE · no model, shell, or database calls'));
+  pi.on('session_start', (_event: any, ctx: any) => {
+    ctx.ui.setStatus('preview', 'FIXTURE · no model, shell, or database calls');
+    pi.events.emit('pi-fold:tool-display-names:v1', { tools: {
+      fixture_inspect_records: { label: 'Inspect records', variants: { argument: 'action', labels: { snapshot: 'Read snapshot', preview: 'Preview records' } } },
+    } });
+  });
   pi.registerCommand('fixture-question', {
     description: 'Open the existing question UI without running the agent or a tool',
     async handler(args: string, ctx: any) {
