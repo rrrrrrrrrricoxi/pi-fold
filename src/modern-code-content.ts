@@ -43,6 +43,7 @@ export class CodeContent {
   aggregateBlocks = 0;
   aggregateEntries = 0; sourceCharacters = 0; paintedCalls = 0;
   private revision = -1;
+  constructor(private toolDisplayName?: (name: string, args: string) => string | undefined) {}
   update(args: any, result: any, revision: number) {
     if (revision === this.revision) return false;
     this.revision = revision; this.supported = true; this.clean = true; this.hasScriptHeader = false;
@@ -105,15 +106,18 @@ export class CodeContent {
       const status = { running: ["warning", "…"], ok: ["success", "✓"], error: ["error", "✗"], cancelled: ["muted", "⊘"] }[call.status] as string[];
       const duration = call.durationMs !== undefined ? fg("dim", codeDuration(call.durationMs)) : "";
       const cost = call.cost ? fg("dim", codeCost(call.cost)) : "";
+      const label = this.toolDisplayName?.(call.name, call.args);
       if (call.name.length + call.args.length <= 512 && !/[\r\n]/.test(call.name + call.args)) {
         const safe = (text: string) => [...richTextRows(text, 8192)].join("");
         this.sourceCharacters += call.name.length + call.args.length;
-        const line = `${fg(status[0], status[1])} ${fg("toolTitle", safe(call.name))}${call.args ? ` ${fg("muted", safe(call.args))}` : ""}${duration ? ` ${duration}` : ""}${cost ? ` ${cost}` : ""}`;
+        const name = label ? `${fg("toolTitle", safe(label))} ${fg("dim", `· ${safe(call.name)}`)}` : fg("toolTitle", safe(call.name));
+        const line = `${fg(status[0], status[1])} ${name}${call.args ? ` ${fg("muted", safe(call.args))}` : ""}${duration ? ` ${duration}` : ""}${cost ? ` ${cost}` : ""}`;
         // Already-sanitized native ANSI must not pass through the raw text sanitizer again.
         yield* wrapTextWithAnsi(line, width);
       } else {
         yield fg(status[0], status[1]);
-        yield* this.text(call.name, width, theme, "toolTitle");
+        if (label) yield* this.text(label, width, theme, "toolTitle");
+        yield* this.text(call.name, width, theme, label ? "dim" : "toolTitle");
         if (call.args) yield* this.text(call.args, width, theme, "muted");
         if (duration || cost) yield `${duration} ${cost}`.trim();
       }

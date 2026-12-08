@@ -35,6 +35,8 @@ Thinking groups require Pi's native `hideThinkingBlock: true` preference. **Ctrl
 
 Completed action groups and `codemode` show short operation summaries derived from recorded tool names and bounded arguments. These phrases describe supported operations, such as reading files or checking Git changes; they do not infer an unrecorded business goal. Unknown scripts retain a generic label. No extra model call is made. Expanded codemode starts with its source instead of repeating the outer title.
 
+MSSQL action cards use names such as **Run SQL**, **Read table rows**, and **List database objects**. Current and deprecated aliases use the same group count. Extensions can supply labels for their own tools through the display event. [Tool display names](implementation.md#tool-display-names)
+
 Complete assistant `js workflow` or `javascript workflow` fences collapse into a separate **Subagent workflow** row. Surrounding prose remains visible. `/inspect` or a header click opens bounded, syntax-highlighted source; Esc or typing returns to the editor. This changes display only: the subagent runtime still receives the exact original assistant message. Unsupported or incomplete shapes retain native display.
 
 ## Work strips

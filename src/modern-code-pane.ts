@@ -7,7 +7,7 @@ export class CodePane {
   open = false; focused = false; offset = 0;
   heading = "codemode · Preparing";
   title = "codemode · Preparing"; theme?: any; tone = "syntaxVariable";
-  content = new CodeContent();
+  content: CodeContent;
   private rows: string[] = []; private iterator?: Iterator<string>; private done = false; private width = 0;
   private lastWidth = 0; private lastHeight = 0; private lastBodyHeight = 0; private lastMore = false;
   private startedAt?: number; private endedAt?: number; private interval?: ReturnType<typeof setInterval>;
@@ -15,7 +15,9 @@ export class CodePane {
   private partial = false; private isError = false; private durationMs?: number;
   private revision = -1;
   paintedRows = 0;
-  constructor(private height: () => number) {}
+  constructor(private height: () => number, toolDisplayName?: (name: string, args: string) => string | undefined) {
+    this.content = new CodeContent(toolDisplayName);
+  }
   get duration() { return this.durationMs; }
   get clock() { return { startedAt: this.startedAt, endedAt: this.endedAt }; }
   adoptClock(clock: { startedAt?: number; endedAt?: number }) { this.startedAt ??= clock.startedAt; this.endedAt ??= clock.endedAt; }

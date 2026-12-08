@@ -40,6 +40,10 @@ The package and public name are `@notrico/pi-fold` and Pi Fold. Existing `compac
 
 The `compact-renderer:work-strip:v1` and query events let a footer temporarily omit duplicate execution state and timing. Disposal releases ownership without changing saved footer preferences. The benchmark report schema and inspection widget keys also remain stable for existing consumers and cleanup.
 
+## Tool display names
+
+An extension can emit `pi-fold:tool-display-names:v1` on `session_start`. Pass `{ tools: { [name]: { label, variants? } } }`, where `name` is the complete registered tool ID and `label` is the default heading and group count label. To vary the heading by one recorded string argument, set `variants` to `{ argument, labels }`. The `labels` object maps argument values to headings. Group counts use the default `label` for each call. Fold applies the labels to live and replayed action cards, including nested codemode call rows.
+
 ## Verification
 
 `tests/` exercises native components and isolated fixtures, including lifecycle changes, native fallback, input focus, mixed work states, spacing, ANSI surfaces, Unicode, narrow widths, images, and bounded large-output inspection. `scripts/preview-work-strip.mjs` runs an isolated native TUI with recorded examples and synthetic lifecycle playback. It does not run models, tools, shell commands, or network requests.

@@ -147,6 +147,14 @@ export async function createPreview() {
     call('question-2', 'ask_user_question', question, 'User cancelled the question', {
       status: 'cancelled', question: question.question, context: question.details, mode: 'single-select', answers: [], message: 'User cancelled the question',
     });
+    assistant([{ type: 'text', text: 'The next group counts both recorded inspections under Inspect records. Expand it to see each action.' }]);
+    call('label-snapshot', 'fixture_inspect_records', { action: 'snapshot' }, 'Recorded sample snapshot.');
+    call('label-preview', 'fixture_inspect_records', { action: 'preview' }, 'Recorded sample preview.');
+    call('label-query-fail', 'mcp__fixture__mssql_execute_query', { query: 'SELECT value FROM synthetic_rows' }, 'Invented connection failure. No query ran.', { code: 'connection_unavailable' }, true);
+    call('label-nested', 'codemode', { code: 'await tools.fixture_inspect_records({action: "snapshot"});' }, 'Recorded sample snapshot.', { calls: [
+      { name: 'fixture_inspect_records', args: '{"action":"snapshot"}', status: 'ok', durationMs: 12 },
+      { name: 'mcp__fixture__mssql_execute_query', args: '{"query":"SELECT 1"}', status: 'error', error: 'Invented failure.' },
+    ] });
     if (process.env.PI_PREVIEW_WORK_STRIP === '1') assistant([{ type: 'text', text: 'Recorded preview decisions are shown above. The missing-input examples are preserved for inspection; no command ran.' }]);
     // This is the same envelope Pi writes for /skill:fixture-review, including its optional user message.
     append({ role: 'user', content: `<skill name="fixture-review" location="${path.join(skillDir, 'SKILL.md')}">\nReferences are relative to ${skillDir}.\n\n${skillBody}\n</skill>\n\nShow the native skill card and one final successful action.` });

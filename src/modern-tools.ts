@@ -24,6 +24,18 @@ const shortName = (name: string) => name.split("__").at(-1) || name;
 export const isNativeSubagent = (name: string) => /^(?:subagents?(?:_|$)|fleet(?:_|$))/i.test(shortName(name));
 const usesNativePresentation = (name: string) => isNativeSubagent(name) && !compactSubagent(name);
 const clean = (value: unknown) => String(value ?? "").slice(0, 240).replace(/[\uD800-\uDBFF]$/, "").replace(/[\x00-\x1f\x7f-\x9f]|\p{Cf}/gu, " ").trim();
+const toolDisplayNames = new Map([
+  ["mssql_connection_status", "Check database connection"],
+  ["mssql_connect_database", "Connect to database"], ["mssql_connect", "Connect to database"],
+  ["mssql_disconnect_database", "Disconnect from database"], ["mssql_disconnect", "Disconnect from database"],
+  ["mssql_list_databases", "List databases"],
+  ["mssql_read_table_rows", "Read table rows"], ["mssql_get_table_data", "Read table rows"],
+  ["mssql_describe_table_columns", "Describe table columns"], ["mssql_describe_table", "Describe table columns"],
+  ["mssql_list_schema_objects", "List database objects"], ["mssql_get_schema", "List database objects"],
+  ["mssql_execute_stored_procedure", "Run stored procedure"], ["mssql_execute_procedure", "Run stored procedure"],
+  ["mssql_run_sql_query", "Run SQL"], ["mssql_execute_query", "Run SQL"], ["mssql_query", "Run SQL"],
+]);
+type ToolDisplayName = { label: string; variants?: { argument: string; labels: Record<string, string> } };
 const question = (name: string) => shortName(name) === "ask_user_question";
 const json = (value: any) => { try { return JSON.stringify(value, null, 2) ?? "null"; } catch { return "[value could not be serialized]"; } };
 export function toolStatus(name: string, result: any, partial = false, error = false): { status: Status; note?: string } {
@@ -71,7 +83,9 @@ export function shellOperation(command: unknown): string {
 }
 export function toolLabel(name: string, args: any): string {
   const short = shortName(name);
-  const sql = sqlIntent(name, args);
+  const label = toolDisplayNames.get(short);
+  const sql = !label || label === "Run SQL" ? sqlIntent(name, args) : undefined;
+  if (label) return sql && sql !== label ? `${label} · ${sql}` : label;
   if (sql) return `${clean(short)} · ${sql}`;
   const target = args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query;
   if (["bash", "powershell"].includes(short)) return `${short} · ${shellOperation(args?.command)}`;
@@ -206,10 +220,11 @@ function knownFailure(node: Node): { code: string; label: string } | undefined {
   }
 }
 // Count outer calls only. A codemode call owns its nested actions.
-function groupCounts(nodes: Node[]): string {
+function groupCounts(nodes: Node[], displayName: (name: string) => string | undefined): string {
   const counts = new Map<string, number>();
   for (const { name } of nodes) {
-    const label = clean(shortName(name)) || "tool";
+    const short = shortName(name);
+    const label = (displayName(name) ?? toolDisplayNames.get(short) ?? clean(short)) || "tool";
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   const entries = [...counts].slice(0, 4);
@@ -267,6 +282,23 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   let attached = false;
   const rowGenerations = new WeakMap<object, number>();
   let rebuilding = false;
+  const displayNames = new Map<string, ToolDisplayName>();
+  const registeredLabel = (name: string, args: unknown) => {
+    const definition = displayNames.get(name);
+    if (!definition) return;
+    const variants = definition.variants;
+    if (!variants) return definition.label;
+    let input = args;
+    if (typeof args === "string" && args.length <= 8192) {
+      try { input = JSON.parse(args); } catch { return definition.label; }
+    }
+    if (!input || typeof input !== "object") return definition.label;
+    const value = Object.getOwnPropertyDescriptor(input, variants.argument)?.value;
+    const variant = typeof value === "string" ? Object.getOwnPropertyDescriptor(variants.labels, value)?.value : undefined;
+    return typeof variant === "string" && clean(variant) || definition.label;
+  };
+  const labelFor = (node: Node) => registeredLabel(node.name, node.args) ?? toolLabel(node.name, node.args);
+  const nestedLabel = (name: string, args: string) => registeredLabel(name, args) ?? toolDisplayNames.get(shortName(name));
   const subscriptions: (() => void)[] = [];
   const imageAdapterOff = options.images !== false ? installModernToolImages() : undefined;
   const images = !!imageAdapterOff;
@@ -288,7 +320,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
   const action = (node: Node): PaneAction => node.code ? {
     id: node.id, label: `codemode · ${node.code.content.intent}${node.code.content.calls.length ? ` · ${node.code.content.calls.length} nested call${node.code.content.calls.length === 1 ? "" : "s"}` : ""}` + indicators(node),
     sections: () => [], rows: (width, theme) => node.code!.contentRows(width, theme, true),
-  } : ({ id: node.id, label: toolLabel(node.name, node.args) + indicators(node), sections: () => sections(node), ...(question(node.name) ? {} : { details: () => actionDetails(node) }) });
+  } : ({ id: node.id, label: labelFor(node) + indicators(node), sections: () => sections(node), ...(question(node.name) ? {} : { details: () => actionDetails(node) }) });
   const refreshGroups = () => {
     let run: Node[] = [];
     let transferredFocus: ToolPane | undefined;
@@ -306,7 +338,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
         group.pane.selected = Math.min(group.pane.selected, run.length - 1);
         group.pane.reset();
         group.signature = signature;
-        group.pane.title = run.length === 1 ? toolLabel(run[0].name, run[0].args) : `${run.length} actions · ${groupIntent(run, "brief")} · ${groupCounts(run)}`;
+        group.pane.title = run.length === 1 ? labelFor(run[0]) : `${run.length} actions · ${groupIntent(run, "brief")} · ${groupCounts(run, name => displayNames.get(name)?.label)}`;
         if (run.some(node => node.result?.details?.truncation?.truncated || node.result?.details?.truncated)) group.pane.title += " · output truncated";
         if (run.some(node => node.result?.details?.fullOutputPath)) group.pane.title += " · full output saved";
         if (run.some(node => node.result?.details?.warning || node.result?.details?.warnings?.length)) group.pane.title += " · warning recorded";
@@ -339,7 +371,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
     let node = nodes.get(id);
     if (!node) { node = { id, name, args, epoch, status: "pending", images: 0, revision: 0, native: new NativeToolOwner(name, stock) }; nodes.set(id, node); }
     if (args !== undefined && node.args !== args) { node.args = args; node.revision++; node.pane?.reset(); }
-    if (name === "codemode") node.code ||= new CodePane(height);
+    if (name === "codemode") node.code ||= new CodePane(height, nestedLabel);
     return node;
   };
   const record = (node: Node, result: any, partial: boolean, error: boolean, force = false) => {
@@ -433,6 +465,30 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
     if (node.status !== "success") epoch++;
     redraw();
   });
+  subscriptions.push(pi.events.on("pi-fold:tool-display-names:v1", (request: { tools?: Record<string, ToolDisplayName> }) => {
+    if (disposed || !request?.tools || typeof request.tools !== "object") return;
+    const changed = new Set<string>();
+    for (const [name, definition] of Object.entries(request.tools)) {
+      const label = typeof definition?.label === "string" ? clean(definition.label) : "";
+      if (!label) continue;
+      const variants = definition.variants;
+      displayNames.set(name, {
+        label,
+        ...(typeof variants?.argument === "string" && variants.labels && typeof variants.labels === "object" ? { variants } : {}),
+      });
+      changed.add(name);
+    }
+    if (!changed.size) return;
+    let refresh = false;
+    for (const node of nodes.values()) {
+      if (node.code) { node.code.invalidate(); node.group?.pane.reset(); refresh = true; }
+      if (!changed.has(node.name)) continue;
+      node.revision++;
+      node.pane?.reset();
+      refresh = true;
+    }
+    if (refresh) { refreshGroups(); redraw(); }
+  }));
   subscriptions.push(pi.events.on("compact-renderer:disclosures:v1", (request: any) => {
     if (disposed || !mode.isEnabled()) return;
     for (const pane of new Set(panes())) request?.add?.((component: any) => component instanceof DynamicComponent && !!component.owner &&
@@ -478,7 +534,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
       if (compactSubagent(name)) node.pane.title = subagentTitle(name, node.args, node.result, node.status) + indicators(node);
       else if (question(name)) node.pane.title = questionTitle(node);
       else {
-        const parts = [toolLabel(name, node.args)];
+        const parts = [labelFor(node)];
         if (node.images) parts.push(`${node.images} image${node.images === 1 ? "" : "s"}`);
         if (node.status === "failed") parts.push(`✗ ${failureLabel(node)}`);
         else if (node.status !== "success") parts.push(`… ${node.note || node.status[0].toUpperCase() + node.status.slice(1)}`);
@@ -554,7 +610,7 @@ export function registerModernTools(pi: ExtensionAPI, mode: DisplayMode, options
           if (nativeImages(node)) return node.native.renderCurrent(width);
           if (subagentView(node)?.hidden || node.group) return [];
           if (singleCard(node)) return individual(node, theme).render(width);
-          return [activityRow(truncateToWidth(activityHeading(`${node.result ? "" : "… "}${toolLabel(name, node.args)}${node.result ? "" : ` · ${context.executionStarted ? "running" : "preparing"}`}`, theme), cardContentWidth(width)), width, theme)];
+          return [activityRow(truncateToWidth(activityHeading(`${node.result ? "" : "… "}${labelFor(node)}${node.result ? "" : ` · ${context.executionStarted ? "running" : "preparing"}`}`, theme), cardContentWidth(width)), width, theme)];
         }, event => nativeImages(node) ? undefined : mouse(!subagentView(node)?.hidden && !node.group && singleCard(node) ? individual(node, theme) : undefined, event), node);
       },
       renderResult(result, options, theme, context) {

@@ -981,12 +981,70 @@ assert.ok(paint(sqlCard, 200).includes(sql), 'expanded SQL details preserve the 
 event('message_end', { message: { role: 'user', content: 'next synthetic query' } });
 const ordinarySql = make('mssql_run_sql_query', 'sql-ordinary', { sql: 'SELECT value FROM synthetic_rows' });
 ordinarySql.markExecutionStarted();
-assert.match(paint(ordinarySql), /Query database rows · running/, 'ordinary running SQL receives a database query heading');
+assert.match(paint(ordinarySql), /Run SQL · Query database rows · running/);
+assert.doesNotMatch(paint(ordinarySql), /mssql_run_sql_query/);
 ordinarySql.updateResult(result('1 synthetic row'));
-assert.match(paint(ordinarySql), /Query database rows/, 'ordinary successful SQL keeps its operation heading');
+assert.match(paint(ordinarySql), /Run SQL · Query database rows/);
+assert.equal(ordinarySql.toolName, 'mssql_run_sql_query');
+const withSql = make('read', 'sql-group-read', { path: '/fixture/sample.txt' });
+withSql.updateResult(result('recorded file'));
+assert.match(paint(ordinarySql), /2 actions · .* · Run SQL ×1 · read ×1/);
+ordinarySql.setExpanded(true);
+assert.match(paint(ordinarySql), /1\. Run SQL · Query database rows/);
+assert.doesNotMatch(paint(ordinarySql), /mssql_run_sql_query/);
+event('message_end', { message: { role: 'user', content: 'synthetic SQL failure' } });
+const failedSql = make('mcp__fixture__mssql_execute_query', 'sql-failed', { query: 'UPDATE synthetic_rows SET value = 1' });
+failedSql.updateResult({ ...result('fixture error'), isError: true });
+assert.match(paint(failedSql), /Run SQL · ✗ Failed/);
+assert.doesNotMatch(paint(failedSql), /mssql_execute_query|UPDATE synthetic_rows/);
 const searchWithQuery = make('mcp__fixture__search', 'sql-search', { query: 'SELECT a matching phrase' });
 searchWithQuery.markExecutionStarted();
 assert.match(paint(searchWithQuery), /search · SELECT a matching phrase · running/, 'a normal search query keeps its search label');
+for (const [names, label] of [
+  [['mssql_connection_status'], 'Check database connection'],
+  [['mssql_connect_database', 'mssql_connect'], 'Connect to database'],
+  [['mssql_disconnect_database', 'mssql_disconnect'], 'Disconnect from database'],
+  [['mssql_list_databases'], 'List databases'],
+  [['mssql_read_table_rows', 'mssql_get_table_data'], 'Read table rows'],
+  [['mssql_describe_table_columns', 'mssql_describe_table'], 'Describe table columns'],
+  [['mssql_list_schema_objects', 'mssql_get_schema'], 'List database objects'],
+  [['mssql_execute_stored_procedure', 'mssql_execute_procedure'], 'Run stored procedure'],
+  [['mssql_run_sql_query', 'mssql_execute_query', 'mssql_query'], 'Run SQL'],
+]) {
+  for (const name of names) {
+    assert.equal(toolLabel(name, {}), label);
+    assert.equal(toolLabel(`mcp__fixture__${name}`, {}), label);
+  }
+}
+
+event('message_end', { message: { role: 'user', content: 'recorded tool labels' } });
+const lookupTool = 'fixture_lookup';
+const snapshot = make(lookupTool, 'label-snapshot', { action: 'snapshot' });
+snapshot.updateResult(result('recorded snapshot'));
+assert.match(paint(snapshot), /fixture_lookup/);
+pi.events.emit('pi-fold:tool-display-names:v1', {
+  tools: { [lookupTool]: { label: 'Inspect records', variants: { argument: 'action', labels: { snapshot: 'Read snapshot', preview: 'Preview records' } } } },
+});
+assert.match(paint(snapshot), /Read snapshot/);
+assert.doesNotMatch(paint(snapshot), /fixture_lookup/);
+const preview = make(lookupTool, 'label-preview', { action: 'preview' });
+preview.markExecutionStarted();
+assert.match(paint(preview), /Preview records · running/);
+preview.updateResult(result('recorded preview'));
+assert.match(paint(snapshot), /2 actions · .* · Inspect records ×2/);
+snapshot.setExpanded(true);
+assert.match(paint(snapshot), /1\. Read snapshot/);
+assert.match(paint(snapshot), /2\. Preview records/);
+assert.doesNotMatch(paint(snapshot), /fixture_lookup/);
+
+event('message_end', { message: { role: 'user', content: 'failed recorded tool' } });
+const failedPreview = make(lookupTool, 'label-failure', { action: 'preview' });
+failedPreview.updateResult({ ...result('fixture error'), isError: true });
+assert.match(paint(failedPreview), /Preview records · ✗ Failed/);
+assert.doesNotMatch(paint(failedPreview), /fixture_lookup/);
+const otherLookup = make(`mcp__unrelated__${lookupTool}`, 'unrelated-lookup', { action: 'snapshot' });
+otherLookup.markExecutionStarted();
+assert.match(paint(otherLookup), /fixture_lookup · running/, 'custom names match the complete tool identifier');
 disposeProjection();
 if (process.env.PI_CARD_EVIDENCE_PATH) writeFileSync(process.env.PI_CARD_EVIDENCE_PATH, JSON.stringify({ runtime, evidence }, null, 2) + '\n');
 console.log('modern tools: native lifecycle, grouping, questions, focus and bounded output passed');
