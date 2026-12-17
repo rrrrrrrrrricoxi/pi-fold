@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { loadSharedSource, themeModule } from './test-runtime.mjs';
 
 const { DisplayLineCache } = await loadSharedSource('./display-line-cache.ts');
-const { fillBackground } = await loadSharedSource('./display-card.ts');
+const { clearDisplayLineCache, fillBackground, finalReplyBackground } = await loadSharedSource('./display-card.ts');
 const { default: register } = await loadSharedSource('../index.ts');
 const nativeGet = DisplayLineCache.prototype.get;
 let formats = 0;
@@ -13,11 +13,17 @@ DisplayLineCache.prototype.get = function(key, render) {
   });
 };
 const probe = () => fillBackground('CACHE_PROBE', 80, themeModule.theme, 'toolPendingBg');
+const replySource = ['REPLY_CACHE_PROBE'];
+let reply = finalReplyBackground(replySource, 80, themeModule.theme, true, true);
 const expectCold = () => {
   const before = formats, output = probe();
   assert.equal(formats, before + 1, 'the shared display cache was cleared');
   assert.equal(probe(), output);
   assert.equal(formats, before + 1, 'the second render reuses the same cache');
+  const next = finalReplyBackground(replySource, 80, themeModule.theme, true, true);
+  assert.notEqual(next, reply, 'the shared reply projection cache was cleared');
+  assert.equal(finalReplyBackground(replySource, 80, themeModule.theme, true, true), next);
+  reply = next;
 };
 const hooks = new Map(), bus = new Map();
 const subscribe = (map, event, fn) => {
@@ -35,6 +41,8 @@ const pi = {
 const ctx = { mode: 'none', hasUI: false, ui: {}, sessionManager: { getBranch: () => [], buildContextEntries: () => [] } };
 const emit = event => { for (const fn of [...hooks.get(event) || []]) fn({}, ctx); };
 try {
+  // The first probe needs the same cold boundary as later lifecycle events.
+  clearDisplayLineCache();
   expectCold();
   await register(pi);
   expectCold(); // Registration also removes text retained by a previous load.

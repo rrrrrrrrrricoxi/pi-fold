@@ -1,5 +1,5 @@
 import { Box, Markdown, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
-import { activityRow, cardContentWidth, fillBackground, finalReplyRendering } from './display-card.ts';
+import { activityRow, cardContentWidth, finalReplyBackground, finalReplyRendering } from './display-card.ts';
 
 /** Shared with inspection. Canonical native children stay untouched. */
 export const projectedChildren = Symbol.for('compact-renderer:projected-children:v1');
@@ -17,10 +17,7 @@ export function renderFinalReply(row: any, width: number, theme: any): string[] 
     if (!(child instanceof Markdown)) continue;
     const native = child.render, own = Object.getOwnPropertyDescriptor(child, 'render');
     child.render = function(contentWidth: number) {
-      const lines = native.call(this, contentWidth).map((line: string) => line.includes('\x1b_G') || line.includes('\x1b]1337;File=') ? line : fillBackground(line, Math.max(contentWidth, visibleWidth(line)), theme, 'toolPendingBg'));
-      if (child === children[first]) lines.unshift(fillBackground('', contentWidth, theme, 'toolPendingBg'));
-      if (child === children[last]) lines.push(fillBackground('', contentWidth, theme, 'toolPendingBg'));
-      return lines;
+      return finalReplyBackground(native.call(this, contentWidth), contentWidth, theme, child === children[first], child === children[last]);
     };
     restore.push(() => { if (own) Object.defineProperty(child, 'render', own); else delete (child as any).render; });
   }

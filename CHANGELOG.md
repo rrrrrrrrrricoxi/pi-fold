@@ -1,5 +1,9 @@
 # Release notes
 
+## 3.1.4 — Reuse unchanged final replies
+
+- Reuse the painted Markdown rows for unchanged replies during typing, selection and streaming. Preserve native layout, mouse targets and images. Repaint when content, width, padding or background changes.
+
 ## 3.1.3 — Readable tool names
 
 - Show English labels for MSSQL tool cards. Count current and deprecated aliases together, and keep failure reasons visible.
