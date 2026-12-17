@@ -36,13 +36,21 @@ const oversized = image(2_200_000);
 assert.notEqual(paint(oversized), paint(oversized), 'an oversized surface bypasses retention');
 
 // More than 2 MiB of final rows previously cycled the shared per-line cache.
-// Stable native arrays must now retain the whole parent layout across redraws.
+// Pi 1.3 Container builds a fresh array on every render. Require identity only
+// when the unmodified host can retain the parent layout across redraws.
 clearDisplayLineCache();
 const text = Array.from({ length: 1832 }, (_, i) => `${i}: **检查结果** \`sample ${i}\` ${'stable text '.repeat(11)}  `).join('\n');
 const message = text => ({ role: 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' });
+const nativeRow = new core.AssistantMessageComponent(message('Native layout probe'), true);
+const retainsLayout = nativeRow.render(206) === nativeRow.render(206);
+function checkRedraw(row, expected) {
+  const next = renderFinalReply(row, 206, themeModule.theme);
+  assert.deepEqual(next, expected);
+  if (retainsLayout) assert.ok(next === expected, 'reuse the native parent result on caching hosts');
+}
 const row = new core.AssistantMessageComponent(message(text), true);
 const first = renderFinalReply(row, 206, themeModule.theme);
-assert.equal(renderFinalReply(row, 206, themeModule.theme), first, 'a long unchanged final reply reuses the native parent result');
+checkRedraw(row, first);
 renderFinalReply(row, 100, themeModule.theme);
 assert.deepEqual(renderFinalReply(row, 206, themeModule.theme), first, 'resize retains the original wrapping and output');
 row.invalidate();
@@ -52,5 +60,5 @@ assert.deepEqual(invalidated, first);
 row.updateContent(message('Updated response'), true);
 const updated = renderFinalReply(row, 206, themeModule.theme);
 assert.notDeepEqual(updated, first, 'text updates do not reuse stale content');
-assert.equal(renderFinalReply(row, 206, themeModule.theme), updated);
+checkRedraw(row, updated);
 console.log('Final reply cache: stable layout, exact bytes, Unicode, overflow, images, themes, resize, invalidation, text updates, lifecycle and bounded retention passed');
