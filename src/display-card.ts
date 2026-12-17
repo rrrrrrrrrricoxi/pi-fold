@@ -3,7 +3,12 @@ const { truncateToWidth, visibleWidth } = nativeTui;
 import { DisplayLineCache } from "./display-line-cache.ts";
 
 const lines = new DisplayLineCache();
-export const clearDisplayLineCache = () => lines.clear();
+type ReplySurface = { width: number; base: string | undefined; top: boolean; bottom: boolean; rows: string[]; charge: number };
+const replies = new Map<readonly string[], ReplySurface>();
+let replyBytes = 0;
+// Bound retained native and painted text, including array/entry allowances.
+const replyBudget = 8 * 1024 * 1024;
+export const clearDisplayLineCache = () => { lines.clear(); replies.clear(); replyBytes = 0; };
 // Final reply projections retain native Markdown rather than workflow controls.
 export const finalReplyRendering = Symbol.for("compact-renderer:final-reply-rendering:v1");
 // Key the actual styling bytes, not theme identity: themes can change in place.
@@ -32,6 +37,35 @@ export function cardBlock(rows: string[], width: number, theme: any, background:
 export function fillBackground(line: string, width: number, theme: any, background: string): string {
   const base = typeof theme?.bg === "function" ? theme.bg(background, "").replace(/\x1b\[49m$/, "") : undefined;
   return memoLine(base === undefined ? "pad" : "fill", line, width, base ?? "", () => paintBackground(line, width, base));
+}
+
+/** Native Markdown returns the same array until its text, width or style changes.
+ * Keep that identity through the projection so native Box can reuse its layout.
+ * Cache whole surfaces separately: a long reply must not cycle the line LRU. */
+export function finalReplyBackground(source: readonly string[], width: number, theme: any, top: boolean, bottom: boolean): string[] {
+  const base = typeof theme?.bg === "function" ? theme.bg("toolPendingBg", "").replace(/\x1b\[49m$/, "") : undefined;
+  const saved = replies.get(source);
+  if (saved) {
+    replies.delete(source);
+    if (saved.width === width && saved.base === base && saved.top === top && saved.bottom === bottom) {
+      replies.set(source, saved);
+      return saved.rows;
+    }
+    replyBytes -= saved.charge;
+  }
+  const rows = source.map(line => line.includes('\x1b_G') || line.includes('\x1b]1337;File=') ? line : paintBackground(line, Math.max(width, visibleWidth(line)), base));
+  if (top) rows.unshift(paintBackground('', width, base));
+  if (bottom) rows.push(paintBackground('', width, base));
+  const charge = 256 + source.reduce((bytes, line) => bytes + 2 * line.length + 16, 0) + rows.reduce((bytes, line) => bytes + 2 * line.length + 16, 0);
+  if (charge > replyBudget) return rows;
+  while (replies.size && (replyBytes + charge > replyBudget || replies.size >= 1024)) {
+    const oldest = replies.keys().next().value!;
+    replyBytes -= replies.get(oldest)!.charge;
+    replies.delete(oldest);
+  }
+  replies.set(source, { width, base, top, bottom, rows, charge });
+  replyBytes += charge;
+  return rows;
 }
 
 function paintBackground(line: string, width: number, base: string | undefined): string {

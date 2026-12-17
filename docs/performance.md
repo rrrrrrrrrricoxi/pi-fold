@@ -1,4 +1,22 @@
-# Renderer performance pass
+# Renderer performance
+
+## Final reply redraws in 3.1.4
+
+Pi Fold reuses painted Markdown rows when Pi returns the same native row array
+with the same width, padding and background. The renderer still calls the native
+component to process content changes and preserve mouse coordinates. A width
+change requires fresh Markdown layout.
+
+The reply cache holds up to 1,024 surfaces and charges at most 8 MiB for source
+and output strings plus array and entry allowances. Large surfaces can bypass
+the cache. The separate 2 MiB line cache still serves activity rows. Both
+caches clear on session transitions and extension disposal.
+
+Run `node scripts/final-reply-performance.mjs` against the selected Pi runtime
+to compare short and long synthetic replies. The benchmark measures synchronous
+layout and excludes terminal display latency.
+
+## Historical renderer performance pass
 
 Evaluated against renderer 2.5.0, commit `848a4a5`, with Pi 1.3.0 and Node
 26.11.1 on two macOS arm64 machines, labeled A and B below. No installed configuration was changed.
